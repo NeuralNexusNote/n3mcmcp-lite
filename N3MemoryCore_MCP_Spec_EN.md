@@ -167,7 +167,7 @@ Re-running the `docker run` command after the container exists fails with `Confl
    4. **Ask**: in the prompt box, send "Please implement n3mcmcp-lite according to the specification `N3MemoryCore_MCP_Spec_EN.md`."
 
    The AI first checks the folder, Python and Redis ([§1](#1-vision), "Setup checks") and stops with instructions if something is missing. The AI generates the package layout, RediSearch index, the resident server, the hooks, the CLI and the MCP thin client. The staged **implement → debug → self-evaluate → quality-review** four-phase workflow is in [Appendix B](#appendix-b-recommended-ai-assisted-workflow).
-3. **Install and register (done by the AI)**: the AI runs `pip install -e .` in the project root, registers the **hooks** in Claude Code with `n3mc-lite --init` and the **MCP entry** with `claude mcp add`, writes the MCP entry (with absolute paths) into the Claude desktop app's configuration file if the app is installed (after a backup, replacing only that entry), and checks that everything starts ([§8 "Automatic registration after code generation"](#automatic-registration-after-code-generation-method-a--required)). You do not edit any Claude Code config file.
+3. **Install and register (done by the AI)**: the AI runs `pip install -e .` in the project root, registers the **hooks** in Claude Code with `n3mc-lite --init`, writes the MCP entry (with absolute paths) into the Claude desktop app's configuration file if the app is installed (after a backup, replacing only that entry), and checks that everything starts ([§8 "Automatic registration after code generation"](#automatic-registration-after-code-generation-method-a--required)). Claude Code connects through the hooks and the Claude desktop app through MCP; setup does not register MCP in Claude Code. You do not edit any Claude Code config file.
 4. **Restart the client.** The first memory search after the restart may take 30–60 seconds as the ~1.1 GB embedding model is downloaded and loaded by the resident server.
 
 #### Method B: Install the package (bonus)
@@ -2180,12 +2180,12 @@ Restart the client after editing any config. Ensure Redis Stack is running befor
 **Method A ends with the hooks registered and verified by the AI. The user's only remaining step is a full restart.** Do not ask the user to edit any config file, and do not finish Phase 1 with a working package that no client uses. Do this right after `pip install -e .` succeeds:
 
 1. **Find the entry points on this PC.** Take the scripts folder of the Python that ran `pip install -e .` (`python -c "import sysconfig; print(sysconfig.get_path('scripts'))"`, or the venv's `Scripts\` / `bin/`) and check that `n3mc-lite`, `n3mc-lite-hook`, `n3mc-lite-stop-hook` and `n3mc-workingmemory` (`.exe` on Windows) exist there. Use **absolute paths**, not bare command names: Claude Code may run commands with a `PATH` that does not contain the scripts folder.
-2. **Register the MCP entry in Claude Code.** Run `claude mcp add n3mc-workingmemory -s user -- <absolute path of n3mc-workingmemory>`. When an `n3mc-workingmemory` entry already exists in user scope and its command is not the path of step 1 (or does not exist on this PC), run `claude mcp remove n3mc-workingmemory -s user` first and add it again. If the `claude` command is not on `PATH`, write the entry `{"type": "stdio", "command": "<absolute path>", "args": [], "env": {}}` under the top-level `mcpServers` of `~/.claude.json` instead — after copying the file to a backup, keeping every other key, and writing it atomically (temporary file in the same folder, then replace). Do not remove an `n3mc-workingmemory` entry of a project's `.mcp.json`; only an absolute path in it that does not exist on this PC is rewritten to the path of step 1 (check 3 of §1). **Why**: Claude Code connects through MCP and the hooks, and the evaluation (§10 items 1–6, Appendix B Phase 3) runs through the MCP tools of the restarted Claude Code session.
+2. **Do not register the MCP entry in Claude Code.** Claude Code connects through the hooks (step 3) and the Claude desktop app through MCP (step 4). An `n3mc-workingmemory` entry that already exists in Claude Code (user scope or a project's `.mcp.json`) is left as it is: a user may connect Claude Code through MCP. Only for the MCP checks of the evaluation (§10 "How to call the tools in items 1–6") is the entry registered in Claude Code, and it is removed again afterwards.
 3. **Register the hooks**: run `<absolute path of n3mc-lite> --init` (§12). It writes the hooks and the permission rules into `~/.claude/settings.json`, keeping every other entry (other N3MC products' hooks included, §14). **If the plugin `n3mc-workingmemory` is enabled (`enabledPlugins` in `~/.claude/settings.json`; `--init` reports it), stop and let the user choose**: the plugin's MCP entry runs the PyPI code through `uvx`, and the generated code has another `code_version` (§3.15), so the plugin's MCP entry and this installation's hooks and CLI would stop and restart each other's server on every call. Show: `The n3mc-workingmemory plugin is enabled. Choose one: (a) keep the plugin and remove this generated installation (pip uninstall n3memorycore-mcp-lite), or (b) disable the plugin (/plugin disable n3mc-workingmemory@neuralnexusnote), then run this setup step again.` Wait for the answer; on (b), run step 3 again after the user disabled the plugin.
 4. **Claude Desktop**: carry out steps 1–5 of "Automatic registration" under "Claude Desktop" above and write the pip entry, with the absolute path from step 1 filled in, into the desktop app's configuration file. Do not show the entry to the user to add by hand. When the desktop app is not installed, skip this step and say so in the final message.
 5. **Verify before telling the user to restart.**
    - The hook gate of §10 item 7.1 prints `OK`.
-   - If `claude` is available, `claude mcp get n3mc-workingmemory` shows the absolute path of step 1 and `Connected`.
+   - The desktop app's configuration file holds the `n3mc-workingmemory` entry with the absolute path of step 1 (step 4; skipped when the app is not installed).
    - `<absolute path of n3mc-lite> --search "setup check"` prints a block that starts with `# Recalled Memory Context` (this starts the resident server; the first start may take minutes while the model downloads — a "still starting" placeholder is acceptable, then repeat until a real result or `_No memories found._` appears).
    - Start `n3mc-workingmemory` once yourself, send an MCP `initialize` followed by `tools/list` over stdio, check that the seven tools of §4.3 are listed (the answer comes within 2 seconds, §4.6), then close its stdin.
    - If any check fails, fix it and repeat; do not hand over a setup that does not work.
@@ -2555,7 +2555,7 @@ pytest tests/ -v -k "not TestEmbedding"
 > - Make only the data folder temporary. Even when `HOME` / `USERPROFILE` are changed, keep `HF_HOME` pointing at the real model cache (`~/.cache/huggingface`), so the model (about 1.1 GB) is not downloaded again.
 > - While fixing, run only the pytest files (§9) that concern the change; run the whole suite once, before this evaluation (as above).
 
-> **How to call the tools in items 1–6**: call each tool **through MCP**: the `n3mc-workingmemory` tools of the Claude Code session restarted after Method A (Appendix B Phase 3). The check then goes the way a user's call goes: the MCP entry (thin client, §4.6), the resident server, Redis. Before item 1, confirm that `claude mcp get n3mc-workingmemory` shows `Connected` and that the session has the seven tools of §4.3. **If the tools are missing, stop and ask the user to restart Claude Code (the template of §8); do not switch to the CLI.** Claude Code may ask for permission for a tool (for example `delete_memories_by_session`): approve it. Name the path used for each item in the report. Item 1 (d) is a microbenchmark of the server-side functions, and the Redis-down check of item 1 uses the MCP entry of item 10 (see item 1). Item 10 also checks the MCP entry in a temporary folder.
+> **How to call the tools in items 1–6**: call each tool **through MCP**, the way a user's call goes: the MCP entry (thin client, §4.6), the resident server, Redis. Setup registers MCP in the Claude desktop app only (Claude Code uses the hooks), so for these checks do one of the following. (a) Register the entry in Claude Code only for the checks: `claude mcp add n3mc-workingmemory -s user -- <absolute path of n3mc-workingmemory>`, ask the user to restart Claude Code (the template of §8), confirm that `claude mcp get n3mc-workingmemory` shows `Connected` and that the session has the seven tools of §4.3, run items 1–6, then remove the entry (`claude mcp remove n3mc-workingmemory -s user`) and tell the user. (b) Ask the user to run items 1–6 in the Claude desktop app, which has the entry, and to paste the results. **Do not switch to the CLI.** Claude Code may ask for permission for a tool (for example `delete_memories_by_session`): approve it. Name the path used for each item in the report (Claude Code over MCP, or the Claude desktop app). Item 1 (d) is a microbenchmark of the server-side functions, and the Redis-down check of item 1 uses the MCP entry of item 10 (see item 1). Item 10 also checks the MCP entry in a temporary folder.
 
 1. **Latency & process health**: measure separately: (a) the MCP entry's answer to `initialize` (recorded); (b) the time from the server start until `/health` answers (recorded; the library import takes about 10 s, §3.9); (c) the first search after the model has loaded (recorded); (d) the median of 10 later searches, as server-side processing (embedding + Redis KNN/BM25 + ranking, measured with a microbenchmark that calls the `processor` / `database` functions directly). **Pass: (d) ≤0.5 s on CPU.** (a)–(c) depend on the PC and are reported, not judged. Also confirm that calling any tool while Redis Stack is down does **not** crash the server — it must return the "start Redis Stack" hint. Check this with the MCP entry of item 10 (a temporary data folder whose `redis_url` is the test Redis of §9): `docker pause redis-stack-test`, call a tool, then `docker unpause redis-stack-test`. **Never stop or pause the user's Redis**: its persistence is off (§3.4), so a restart erases every memory. (Also confirm the PID file is created while the server runs, and that after `config.json` is edited the next call starts a new server.)
 
@@ -2621,7 +2621,7 @@ pytest tests/ -v -k "not TestEmbedding"
 
 > Items 1–9 run in the real installation with the user's Redis (items 1–6 through the MCP tools of Claude Code), except the Redis-down check of item 1 and the failing-save check of item 8 (test Redis).
 >
-> **The self-evaluation runs through MCP; the hook checks (items 7–9) are not part of it.** Do not run items 7–9 in the Evidence Report; the hooks' code is covered by the pytest suite (§9 Layer 5). The gate of item 7.1 is used only as the check of the Method A setup (§8). Items 10 and 11 use a temporary data folder and their own port.
+> **Items 7–9 check the hooks, which setup registers in Claude Code: run them in the Claude Code session, the way a user's turn goes.** Items 1–6 run through MCP ("How to call the tools in items 1–6" above); the pytest suite covers the hooks' code as well (§9 Layer 5). Items 7–9 run in the real installation; a check that must make a save fail uses the test Redis of §9, never the user's Redis. Items 10 and 11 use a temporary data folder and their own port.
 
 ---
 
@@ -3040,7 +3040,7 @@ All three extensions are additive — none of them require changes to the Redis 
 
 > **Generate in the main session; do not delegate to subagents.** The AI that implements this specification writes the code, the tests and every change to them itself, in the session the user is watching. Do not hand the implementation, a regeneration, the fixes or the tests to subagents (background agents, the Task / Agent tools): a subagent sees only the brief it is given, not this whole specification and the user's intent, it cannot ask the user, and its report sounds equally sure whether it is right or wrong. Use subagents only for read-only work (searching, comparing, reviewing), and check their findings in the main session before anything is changed.
 
-> **This appendix is a human operator guide.** At each phase, copy the prompt inside ``` and paste it into Claude Code. The AI does not advance to the next phase on its own. Method A registers both the **hooks** and the **MCP entry** in Claude Code (§8). The MCP tools are exercised inside the restarted Claude Code (§10 items 1–6) and through the thin client in a test folder (§10 item 10).
+> **This appendix is a human operator guide.** At each phase, copy the prompt inside ``` and paste it into Claude Code. The AI does not advance to the next phase on its own. Method A registers the **hooks** in Claude Code and the **MCP entry** in the Claude desktop app (§8). The MCP tools are exercised through MCP for §10 items 1–6 (registered in Claude Code only for those checks, or run by you in the Claude desktop app) and through the thin client in a test folder (§10 item 10).
 
 | Phase | What you do | Model |
 |---|---|---|
@@ -3056,7 +3056,7 @@ All three extensions are additive — none of them require changes to the Redis 
 > Pre-restart checklist:
 > 1. Confirm the latest code is on the import path (`pip install -e .` or reinstall).
 > 2. Confirm the hooks are registered: the gate of §10 item 7.1 prints `OK` (see [§8](#8-client-configuration), §12).
-> 3. Confirm `~/.claude/settings.json` has the CLI permission rules (`Bash(python -m n3mc_mcp.cli --search *)` …; see [§8 Auto-approve](#auto-approve-claude-code-only)), and that `claude mcp get n3mc-workingmemory` shows `Connected`.
+> 3. Confirm `~/.claude/settings.json` has the CLI permission rules (`Bash(python -m n3mc_mcp.cli --search *)` …; see [§8 Auto-approve](#auto-approve-claude-code-only)). Setup does not register MCP in Claude Code; items 1–6 of §10 register it only for their checks (§10 "How to call the tools in items 1–6").
 > 4. Confirm Redis Stack is up (`docker ps`; if not, `docker start redis-stack` or `docker run -d --name redis-stack -p 127.0.0.1:6379:6379 redis/redis-stack-server:latest`).
 > 5. **Fully exit and relaunch Claude Code.** On **Windows**: closing the window with × or running `/exit` can leave background processes alive — open **Task Manager** and end every `Claude` / `claude` process. To measure a fresh server start, also end the `python.exe` whose command line contains `n3mc_mcp.cli --run-server`.
 > 6. The first search after a server start takes 2–10 minutes if the multilingual-e5-base (~1.1 GB) HF cache is missing; meanwhile the hook prints a "still starting" placeholder or keyword-only results with a notice (§3.9).
@@ -3134,18 +3134,19 @@ When all three are done, proceed to phase 3.
 
 ### Phase 3: Evidence Report
 
-> **Fully exit and relaunch Claude Code before running this phase** (see the "⚠️ A full Claude Code restart is required before Phase 3" box above). Without the restart, the session has no MCP tools (an MCP registration is read at startup) and the hooks of a changed installation may not be in effect, so items 1–6 cannot be run through MCP, and §10-1's first-call timing after a server start cannot be captured.
+> **Fully exit and relaunch Claude Code before running this phase** (see the "⚠️ A full Claude Code restart is required before Phase 3" box above). Without the restart, the hooks of a changed installation may not be in effect, and §10-1's first-call timing after a server start cannot be captured. Items 1–6 run through MCP (§10 "How to call the tools in items 1–6"): when they run in Claude Code, the entry is registered for them first, which needs one more restart.
 
 The model can be **Sonnet** or **Opus** — Sonnet is sufficient to verify the items; Opus tends to grade harder. After the restart, paste:
 
 ```
 For n3mcmcp-lite:
-Run the §10 Evidence Report from the spec. Use the MCP tools of this
-Claude Code session (n3mc-workingmemory) for items 1-6; if they are not
-available, stop and ask me to restart Claude Code. Do not run items 7-9 (the
-hook checks). Use the MCP client test of item 10, and verify items 1-6,
-10 and 11 in order. Name
-the path used (MCP or CLI) for each item. Score each item on a
+Run the §10 Evidence Report from the spec. Run items 1-6 through MCP as
+§10 "How to call the tools in items 1-6" says: either register the MCP
+entry in Claude Code only for these items (I restart Claude Code when you
+ask, and you remove the entry afterwards), or ask me to run them in the
+Claude desktop app. Run the hook checks of items 7-9 in this Claude Code
+session, the MCP client test of item 10, and item 11, in order. Name the
+path used for each item. Score each item on a
 1–5 ⭐ scale and write up a short Evidence Report.
 
 Be explicit about:

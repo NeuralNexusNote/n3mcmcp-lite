@@ -143,8 +143,8 @@ an AI can generate the implementation from it. To do that:
    to the specification `N3MemoryCore_MCP_Spec_EN.md`."
 
 The AI first checks the folder, Python and Redis, then generates the package,
-runs `pip install -e .`, registers the hooks (`n3mc-lite --init`) and the MCP
-entry (`claude mcp add`) in Claude Code, writes
+runs `pip install -e .`, registers the hooks (`n3mc-lite --init`) in Claude
+Code (setup does not register MCP in Claude Code), writes
 the MCP entry into the
 Claude desktop app's configuration file if the app is installed (after a
 backup, replacing only that entry), and checks that everything starts. The
