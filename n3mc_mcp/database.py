@@ -832,7 +832,8 @@ class Database:
             pool = self._resolve_parents(all_c, docs)
             self._rerank(pool, q)
             pool = [r for r in pool if r["filter_score"] >= 1e-6 and r["id"] not in taken]
-            pool.sort(key=lambda r: (r["filter_score"], self._newest_key(r)), reverse=True)
+            bonus = processor.related_term_bonus(q, normal, pool, float(cfg.get("weak_related_bonus", 0.025) or 0))
+            pool.sort(key=lambda r: (r["filter_score"] + bonus.get(r["id"], 0.0), self._newest_key(r)), reverse=True)
             for r in pool:
                 if len(weak) >= need:
                     break

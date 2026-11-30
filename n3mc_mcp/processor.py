@@ -258,6 +258,77 @@ def time_decay(timestamp_epoch, half_life_days, now=None) -> float:
     return 2.0 ** (-days / hl)
 
 
+# ---------------------------------------------------------------------------
+# Related-term bonus for the weak-match fill (§5 "Search Result Filtering and Ordering", step 7)
+# ---------------------------------------------------------------------------
+
+_REL_ROLE_PREFIX_RE = re.compile(r'^\[(?:user|claude)(?: \d+/\d+)?\] ?')
+_REL_CJK_SPLIT_RE = re.compile(r'([぀-ヿ㐀-鿿豈-﫿가-힯]+)')
+_REL_HIRAGANA_ONLY_RE = re.compile(r'^[぀-ゟー]+$')
+
+
+def related_terms(text):
+    """The words of a text for the related-term bonus: the role prefix and `[code omitted]` left out,
+    case folded; in each run of word characters, CJK runs become overlapping 2-character words (a
+    single CJK character stays one word) and the other parts of 2 or more characters are one word.
+    Words of hiragana only are dropped."""
+    body = _REL_ROLE_PREFIX_RE.sub('', text or '', count=1).replace('[code omitted]', ' ').casefold()
+    out = set()
+    for word in re.findall(r'\w+', body):
+        for part in _REL_CJK_SPLIT_RE.split(word):
+            if not part:
+                continue
+            if _REL_CJK_SPLIT_RE.fullmatch(part):
+                grams = [part] if len(part) == 1 else [part[i:i + 2] for i in range(len(part) - 1)]
+                out.update(g for g in grams if not _REL_HIRAGANA_ONLY_RE.match(g))
+            elif len(part) >= 2:
+                out.add(part)
+    return out
+
+
+def related_term_bonus(query, results, candidates, weight, turn_key=None):
+    """{id: bonus} for the weak candidates. Seeds: the first row of each turn_id among the first 3
+    results; with fewer than 2 seed turns there is no bonus. A related term occurs in 2 or more seed
+    turns and is not a word of the question. Over the N rows of `results` + `candidates`, a term held
+    by df rows with df <= N / 4 gets IDF = log(1 + (N - df + 0.5) / (df + 0.5)); a candidate's bonus is
+    `weight` x the sum of the 2 highest IDFs of the related terms it holds. No SQL, no model call.
+    `turn_key(row)` names the exchange of a row (default: its turn_id)."""
+    if weight <= 0 or not candidates:
+        return {}
+    turn_key = turn_key or (lambda row: row.get("turn_id"))
+    seeds = {}
+    for row in results[:3]:
+        if row.get("turn_id"):
+            seeds.setdefault(turn_key(row), row)
+    if len(seeds) < 2:
+        return {}
+    q_terms = related_terms(query)
+    support = {}
+    for row in seeds.values():
+        for t in related_terms(row["content"]) - q_terms:
+            support[t] = support.get(t, 0) + 1
+    related = {t for t, n in support.items() if n >= 2}
+    if not related:
+        return {}
+    rows = {}
+    for row in list(results) + list(candidates):
+        rows.setdefault(row["id"], row)
+    held = {rid: related_terms(row["content"]) & related for rid, row in rows.items()}
+    df = {}
+    for terms in held.values():
+        for t in terms:
+            df[t] = df.get(t, 0) + 1
+    n = len(held)
+    idf = {t: math.log(1 + (n - d + 0.5) / (d + 0.5)) for t, d in df.items() if d <= n / 4}
+    cand_ids = {row["id"] for row in candidates}
+    out = {}
+    for rid in cand_ids:
+        best = sorted((idf[t] for t in held[rid] if t in idf), reverse=True)[:2]
+        if best:
+            out[rid] = weight * sum(best)
+    return out
+
+
 def keyword_relevance(bm25, max_bm25, threshold) -> float:
     try:
         s = abs(float(bm25))
