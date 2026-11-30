@@ -159,9 +159,9 @@ docker start redis-stack
 1. **Redis Stack を起動**（上記）。
 2. **本仕様書を AI に読み込ませて実装を依頼**：
    1. **フォルダを作る**:エクスプローラーで、空のフォルダを 1 つ作ります(例:`C:\Users\<あなたの名前>\n3mcmcp-lite`)。コードはこのフォルダに作られ、セットアップのあとも使い続けます。あとで消したり動かしたりしないでください。
-   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
+   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.1.0_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
    3. **そのフォルダで Claude Code を開く**:Claude のデスクトップアプリで、サイドバー上部の **Code** タブを開き、**+ New** で新しいセッションを始めます。プロンプト欄の下の行で、環境は **Local** を選び、その横のフォルダの欄で **Open folder…** を選んで、1 のフォルダを選びます。(ターミナルで使うときは、そのフォルダに移って `claude` を起動します。)
-   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
+   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.1.0_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
 
    AI は最初にフォルダ・Python・Redis を確かめ([§1](#1-ビジョン) の「セットアップ前の確認」)、足りないものがあれば手順を示して止まります。AI がパッケージ構成・RediSearch インデックス作成・常駐サーバー・フック・CLI・MCP の薄いクライアントまで生成します。段階的な **実装 → デバッグ → 自律評価 → 品質レビュー** の 4 フェーズ・ワークフローは [付録 B](#付録-b推奨-ai-支援ワークフロー) を参照。
 3. **導入と登録(AI が行う)**：AI がプロジェクトルートで `pip install -e .` を実行し、`n3mc-lite --init` で Claude Code に**フック**を、`claude mcp add` で **MCP の入口**を登録し、Claude デスクトップアプリが入っていれば、その設定ファイルに MCP の入口の項目(絶対パス入り)を書き込み(控えを取り、この項目だけを置き換える)、すべてが起動することを確かめます([§8「コード生成の後の自動登録」](#コード生成の後の自動登録方法-a--必須))。Claude Code の設定ファイルを自分で編集する必要はありません。
@@ -209,7 +209,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 
 > **1. インストール先のフォルダの確認**：方法 A は、AI を開いているフォルダ(カレントディレクトリ)にコードを書き込む。書き込むのは `pyproject.toml`、`README.md`、`tests/`、`n3mc_mcp/` など §2 のファイルである。このフォルダはセットアップの後も使われ続ける。`pip install -e .` で入れた場合、フック・常駐サーバー・MCP の入口はこのフォルダのコードを実行するので、あとでフォルダを消したり移したりすると記憶が動かなくなる。
 > 1. カレントディレクトリの絶対パスを示し、次のメッセージを表示せよ。「N3MC Lite をこのフォルダに入れます: <絶対パス>。コードはここに置かれ、あとでこのフォルダを消したり移したりすると記憶のフックと記憶のサーバーが動かなくなります。続けますか? (yes/no)」。**利用者の答えを待て。**はっきり yes のときだけ続けよ。
-> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
+> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.1.0_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
 > 3. 以前のセットアップが入っているときは、そのことを(その `pyproject.toml` の版と一緒に)メッセージに書き、この指示書からコードを作り直すか、そのまま使うかを聞け。以前のセットアップは別の PC からコピーされたものかもしれない。`.mcp.json` や `.claude/settings*.json` にある絶対パスのうち、この PC に存在しないものは、サーバーを登録するとき(§8)にこの PC のパスに書き換えよ。存在しないパスを残してはならない。
 > 4. ホームフォルダそのもの(`~`)やシステムのフォルダには入れない。
 
@@ -254,7 +254,7 @@ n3memorycore-mcp-lite/
 ├── pyproject.toml                  # Package metadata and the five console scripts (below)
 ├── README.md / README_JP.md        # User guide (generated from this spec)
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_MCP_Spec_EN.md / _JP.md   # this specification
+├── N3MemoryCore_v2.1.0_MCP_Spec_EN.md / _JP.md   # this specification
 ├── n3mc_mcp/                       # Python package
 │   ├── __init__.py                 # Version marker (__version__ = "2.1.0")
 │   ├── __main__.py                 # Entry point: python -m n3mc_mcp (= the MCP thin client, run())
