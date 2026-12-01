@@ -63,6 +63,7 @@ NOTICE_INTERVAL = 86400
 AUDIT_ROTATE_BYTES = 50 * 1024 * 1024
 TURN_FILE_MAX_AGE = 30 * 86400
 TRANSCRIPT_TAIL_BYTES = 5 * 1024 * 1024
+AUDIT_SCAN_BYTES = 2 * 1024 * 1024
 PLUGIN_KEY = "n3mc-workingmemory@neuralnexusnote"
 _SYSTEM_PROMPT_PREFIXES = ("<task-notification>", "<agent-message from=", "<system-reminder>")
 
@@ -671,7 +672,7 @@ class RedisUnreachable(Exception):
 
 
 def direct_save(cfg, content, role=None, agent_name=None, session_id=None, turn_id=None, importance=None,
-                owner_id=None):
+                owner_id=None, written_at=None):
     """Database(cfg).save_memory(..., embed=False) from this process. Raises RedisUnreachable(hint)."""
     from n3mc_mcp.database import Database
     import redis
@@ -682,7 +683,8 @@ def direct_save(cfg, content, role=None, agent_name=None, session_id=None, turn_
             raise RedisUnreachable(check)
         try:
             return db.save_memory(content, agent_name=agent_name, owner_id=owner_id, importance=importance,
-                                  session_id=session_id, turn_id=turn_id, role=role, embed=False)
+                                  session_id=session_id, turn_id=turn_id, role=role, embed=False,
+                                  written_at=written_at)
         except (redis.ConnectionError, redis.TimeoutError):
             raise RedisUnreachable(backend_hint(cfg.get("redis_url"))) from None
     finally:
@@ -768,9 +770,61 @@ def _write_turn_id(session_id, turn_id):
         _err(f"could not write the turn_id file: {e}")
 
 
-def _hook_save(cfg, server_ok, content, role, session_id, turn_id):
+def _audit_epoch():
+    """The time of this hook call's audit.log line (N3MC_AUDIT_TS, set by the hook entry), or None."""
+    ts = os.environ.get(paths.AUDIT_TS_ENV, "")
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.timestamp()
+
+
+def _stop_audit_epoch(session_id, text):
+    """The time of the newest Stop line of audit.log (its last AUDIT_SCAN_BYTES) of this session whose
+    last_assistant_message holds text: a reply recovered from the transcript expires ttl_seconds after it.
+    None when there is none."""
+    want = (text or "").strip()
+    if not want:
+        return None
+    try:
+        with open(paths.audit_path(), "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - AUDIT_SCAN_BYTES))
+            data = f.read()
+    except OSError:
+        return None
+    for line in reversed(data.split(b"\n")):
+        try:
+            rec = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or rec.get("hook") != "Stop":
+            continue
+        p = rec.get("payload")
+        if not isinstance(p, dict) or (p.get("session_id") or "") != (session_id or ""):
+            continue
+        msg = p.get("last_assistant_message")
+        if not isinstance(msg, str) or want not in sanitize_surrogates(msg):
+            continue
+        try:
+            dt = datetime.fromisoformat(str(rec.get("ts", "")).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt.timestamp() if dt.tzinfo is not None else None
+    return None
+
+
+def _hook_save(cfg, server_ok, content, role, session_id, turn_id, written_at=None):
     body = {"content": content, "role": role, "agent_name": "claude-code", "session_id": session_id or "",
             "turn_id": turn_id, "no_model_wait": True}
+    if written_at is not None:
+        body["written_at"] = written_at
     if server_ok:
         try:
             status, r = _post(cfg["server_port"], "/buffer", body, timeout=30)
@@ -784,7 +838,7 @@ def _hook_save(cfg, server_ok, content, role, session_id, turn_id):
             pass
     try:
         r = direct_save(cfg, content, role=role, agent_name="claude-code", session_id=session_id or None,
-                        turn_id=turn_id)
+                        turn_id=turn_id, written_at=written_at)
     except RedisUnreachable:
         _notify_redis_unreachable(cfg)
         return None
@@ -797,7 +851,7 @@ def _hook_save(cfg, server_ok, content, role, session_id, turn_id):
 
 def _after_save(r):
     st = r.get("status")
-    if st in ("saved", "duplicate"):
+    if st in ("saved", "duplicate", "expired"):
         _clear_notice("redis_unreachable")
         _clear_notice("save_failed")
     elif st == "error":
@@ -901,7 +955,8 @@ def hook_submit(raw: str, uvx=False) -> str:
     if prev:
         prev = sanitize_surrogates(prev)
         prev_turn = _read_turn_id(session_id)
-        _hook_save(cfg, server_ok, prev, "claude", session_id, prev_turn)
+        _hook_save(cfg, server_ok, prev, "claude", session_id, prev_turn,
+                   written_at=_stop_audit_epoch(session_id, prev) or _audit_epoch())
     new_turn = str(uuid.uuid4())
     _write_turn_id(session_id, new_turn)
     try:
@@ -912,7 +967,7 @@ def hook_submit(raw: str, uvx=False) -> str:
     except Exception as e:  # noqa: BLE001
         out = context.degraded_block(type(e).__name__)
     if text:
-        _hook_save(cfg, server_ok, text, "user", session_id, new_turn)
+        _hook_save(cfg, server_ok, text, "user", session_id, new_turn, written_at=_audit_epoch())
     return out
 
 
@@ -963,7 +1018,7 @@ def save_claude_turn(raw: str, uvx=False):
     except Exception as e:  # noqa: BLE001
         _err(f"ensure_server: {type(e).__name__}: {e}")
         server_ok = False
-    _hook_save(cfg, server_ok, msg, "claude", session_id, turn_id)
+    _hook_save(cfg, server_ok, msg, "claude", session_id, turn_id, written_at=_audit_epoch())
 
 
 def _project_dir(payload):

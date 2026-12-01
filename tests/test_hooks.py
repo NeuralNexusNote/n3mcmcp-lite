@@ -105,7 +105,7 @@ class TestStopReadsTurnIdFirst:
             return False
 
         monkeypatch.setattr(cli, "ensure_server", ensure)
-        monkeypatch.setattr(cli, "_hook_save", lambda cfg, ok, content, role, s, t: saved.append(t))
+        monkeypatch.setattr(cli, "_hook_save", lambda cfg, ok, content, role, s, t, **k: saved.append(t))
         _stop("answer", session="s9")
         assert saved == ["turn-before"]
 
@@ -182,7 +182,7 @@ class TestSystemPrefixes:
     def test_div_not_skipped(self, cfg, monkeypatch):
         called = []
         monkeypatch.setattr(cli, "ensure_server", lambda *a, **k: called.append(1) or False)
-        monkeypatch.setattr(cli, "_hook_save", lambda *a: None)
+        monkeypatch.setattr(cli, "_hook_save", lambda *a, **k: None)
         _submit("<div>hello</div>")
         assert called
 
@@ -387,3 +387,99 @@ class TestTranscriptUnicodeLineBreaks:
         _submit("q2", transcript=p)
         recs = [r for r in _records(rconn) if r["content"] == ("[claude] " + reply).encode("utf-8")]
         assert len(recs) == 1 and recs[0]["turn_id"].decode() == turn1
+
+
+class TestTtlFromAudit:
+    """A hook save expires ttl_seconds after the audit.log line of the hook call that carried its text
+    (§3.3, §12.2): the hook entry passes that time in N3MC_AUDIT_TS, the CLI sends it as written_at."""
+
+    def test_remaining_ttl(self):
+        from n3mc_mcp.database import remaining_ttl
+        assert remaining_ttl(604800, None) == 604800
+        assert remaining_ttl(604800, 1000.0, now=1100.0) == 604700
+        assert remaining_ttl(604800, 1000.0, now=1000.0 + 604800) == 0
+        assert remaining_ttl(604800, 2000.0, now=1000.0) == 604800          # a time in the future
+        for bad in (True, "1000", float("nan"), float("inf")):
+            assert remaining_ttl(604800, bad, now=1100.0) == 604800
+
+    def test_audit_first_sets_env(self, monkeypatch):
+        monkeypatch.setattr(lite_hook, "run_step", lambda *a, **k: None)
+        monkeypatch.setattr(sys, "stdin", _StdIO('{"prompt": "x"}'))
+        lite_hook.main()
+        rec = _audit()[-1]
+        assert os.environ[paths.AUDIT_TS_ENV] == rec["ts"]
+        assert cli._audit_epoch() is not None
+
+    def test_audit_epoch_unreadable(self, monkeypatch):
+        assert cli._audit_epoch() is None
+        for bad in ("garbage", "2026-12-01T00:00:00"):                   # no offset: not used
+            monkeypatch.setenv(paths.AUDIT_TS_ENV, bad)
+            assert cli._audit_epoch() is None
+
+    def test_save_ttl_counts_from_audit(self, db, rconn):
+        import time as _t
+        r = db.save_memory("written an hour ago", role="user", turn_id="t-a", written_at=_t.time() - 3600)
+        assert r["status"] == "saved" and 604800 - 3600 - 5 <= r["ttl_seconds"] <= 604800 - 3600
+        assert 0 < rconn.ttl("mem:" + r["id"]) <= 604800 - 3600
+        guard = [k for k in rconn.scan_iter("mem:sha:*")][0]
+        assert 0 < rconn.ttl(guard) <= 604800 - 3600
+        long = db.save_memory("long text written an hour ago. " * 30, role="claude", turn_id="t-a",
+                              written_at=_t.time() - 3600)
+        assert all(0 < rconn.ttl(k) <= 604800 - 3600 for k in
+                   ["doc:" + long["parent_id"]] + ["mem:" + c for c in long["ids"]])
+
+    def test_expired_not_saved(self, db, rconn):
+        import time as _t
+        r = db.save_memory("written eight days ago", role="user", turn_id="t-b", written_at=_t.time() - 8 * 86400)
+        assert r == {"status": "expired", "saved": False}
+        assert not list(rconn.scan_iter("mem:*")) and not list(rconn.scan_iter("doc*"))
+
+    def test_mcp_save_unchanged(self, db, rconn):
+        r = db.save_memory("an MCP save")
+        assert r["ttl_seconds"] == 604800
+
+    def test_hook_passes_audit_time(self, server, rconn, monkeypatch):
+        import time as _t
+        from datetime import datetime, timezone
+        hour_ago = datetime.fromtimestamp(_t.time() - 3600, timezone.utc).isoformat()
+        monkeypatch.setenv(paths.AUDIT_TS_ENV, hour_ago)
+        _submit("question from an hour ago")
+        _stop("answer from an hour ago")
+        recs = {r["content"].decode(): r for r in _records(rconn)}
+        for c in ("[user] question from an hour ago", "[claude] answer from an hour ago"):
+            key = "mem:" + recs[c]["id"].decode()
+            assert 0 < rconn.ttl(key) <= 604800 - 3600, c
+
+    def test_direct_save_passes_audit_time(self, cfg, rconn, monkeypatch):
+        import time as _t
+        from datetime import datetime, timezone
+        monkeypatch.setattr(cli, "ensure_server", lambda cfg, max_wait=60: False)
+        monkeypatch.setenv(paths.AUDIT_TS_ENV, datetime.fromtimestamp(_t.time() - 7200, timezone.utc).isoformat())
+        _stop("direct answer two hours ago", session="s-direct")
+        rec = [r for r in _records(rconn) if r["content"] == b"[claude] direct answer two hours ago"][0]
+        assert 0 < rconn.ttl("mem:" + rec["id"].decode()) <= 604800 - 7200
+
+    def test_recovered_reply_uses_stop_line(self, server, rconn, tmp_path, monkeypatch):
+        import time as _t
+        from datetime import datetime, timezone
+        # The Stop hook of the previous exchange wrote its audit line 5 hours ago, but its save was lost.
+        five = datetime.fromtimestamp(_t.time() - 5 * 3600, timezone.utc).isoformat()
+        paths.append_audit({"ts": five, "hook": "Stop", "raw": "",
+                            "payload": {"session_id": "sess-r", "last_assistant_message": "lost reply text"}})
+        paths.append_audit({"ts": five, "hook": "Stop", "raw": "",
+                            "payload": {"session_id": "other", "last_assistant_message": "lost reply text"}})
+        t = tmp_path / "t.jsonl"
+        t.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "q"}}) + "\n"
+                     + json.dumps({"type": "assistant", "message": {"role": "assistant",
+                                   "content": [{"type": "text", "text": "lost reply text"}]}}) + "\n",
+                     encoding="utf-8")
+        monkeypatch.setenv(paths.AUDIT_TS_ENV, datetime.now(timezone.utc).isoformat())
+        _submit("next question", session="sess-r", transcript=t)
+        recs = {r["content"].decode(): r for r in _records(rconn)}
+        rec = recs["[claude] lost reply text"]
+        assert 0 < rconn.ttl("mem:" + rec["id"].decode()) <= 604800 - 5 * 3600
+        assert rconn.ttl("mem:" + recs["[user] next question"]["id"].decode()) > 604800 - 60
+
+    def test_stop_line_not_found(self):
+        assert cli._stop_audit_epoch("s", "nothing like this") is None
+        assert cli._stop_audit_epoch("s", "") is None
