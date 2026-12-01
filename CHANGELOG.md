@@ -9,6 +9,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- **Weak matches of the same story come first.** New setting
+  `weak_related_bonus` (0.025; `0` turns it off). When weak matches fill up to
+  `min_results`, words that two or more distinct exchanges among the first
+  three results share (and the question does not contain) lift the weak
+  candidates holding them: `weak_related_bonus` × the sum of their two
+  highest IDFs, counted over the results and the weak candidates of the same
+  search only (no extra SQL, no model call). The normal results and their
+  order do not change. This helps a fact told over several exchanges
+  (multi-session conversations such as LoCoMo).
+
 ## [2.1.0] — 2026-11-27
 
 A search writes nothing to a record, `recall_thread` stays in the session of the turn, and the default

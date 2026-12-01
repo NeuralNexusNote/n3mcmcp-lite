@@ -164,7 +164,7 @@ docker start redis-stack
    4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.1.0_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
 
    AI は最初にフォルダ・Python・Redis を確かめ([§1](#1-ビジョン) の「セットアップ前の確認」)、足りないものがあれば手順を示して止まります。AI がパッケージ構成・RediSearch インデックス作成・常駐サーバー・フック・CLI・MCP の薄いクライアントまで生成します。段階的な **実装 → デバッグ → 自律評価 → 品質レビュー** の 4 フェーズ・ワークフローは [付録 B](#付録-b推奨-ai-支援ワークフロー) を参照。
-3. **導入と登録(AI が行う)**：AI がプロジェクトルートで `pip install -e .` を実行し、`n3mc-lite --init` で Claude Code に**フック**を、`claude mcp add` で **MCP の入口**を登録し、Claude デスクトップアプリが入っていれば、その設定ファイルに MCP の入口の項目(絶対パス入り)を書き込み(控えを取り、この項目だけを置き換える)、すべてが起動することを確かめます([§8「コード生成の後の自動登録」](#コード生成の後の自動登録方法-a--必須))。Claude Code の設定ファイルを自分で編集する必要はありません。
+3. **導入と登録(AI が行う)**：AI がプロジェクトルートで `pip install -e .` を実行し、`n3mc-lite --init` で Claude Code に**フック**を登録し、Claude デスクトップアプリが入っていれば、その設定ファイルに MCP の入口の項目(絶対パス入り)を書き込み(控えを取り、この項目だけを置き換える)、すべてが起動することを確かめます([§8「コード生成の後の自動登録」](#コード生成の後の自動登録方法-a--必須))。Claude Code はフックで、Claude デスクトップアプリは MCP でつなぎます。セットアップでは、Claude Code に MCP を登録しません。Claude Code の設定ファイルを自分で編集する必要はありません。
 4. **クライアントを再起動**。再起動の後の最初の記憶の検索は、常駐サーバーが ~1.1 GB の埋め込みモデルをダウンロードしてロードするので 30–60 秒かかります。
 
 #### 方法 B：パッケージ導入（おまけ）
@@ -966,7 +966,8 @@ KNN の候補をそのまま全部順位付けしてはならない。`multiling
 5. **相対カット** — **`filter_score`** が最も高い `filter_score` × `relative_min_score_ratio`（既定 `0.6`）未満の結果を落とす。ただし `_version_group` の印が付いた行は除く（旧版を新版の隣に残すため）。`0.0` で無効化。手順 4 は各位置の `score` をそのままにして行を動かすが、`filter_score` も同じように位置と一緒に残る。
 6. **弱い候補による最低件数の補充** — 手順 5 の後に残った結果が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 2 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。BM25 のみの行としての `0.0` ではない）と、`min_score`（手順 3）・相対カット（手順 5）で落ちた結果。手順 2 で落ちて BM25 にもヒットした行は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` と `score` は、普通の行と同じ親ドキュメントの解決（§3.11）と語彙リランクを通して §3.6 の式で計算する。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルのコサイン距離では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の行と同じく効く（弱い候補も同じ事前フィルタ済みのクエリから来る）。
-   - **`filter_score` の高い順**に取る（同じ値なら `(timestamp_epoch, id)` の新しいほうが先）。`score` は `score=` に表示するが、弱い候補の並び順には使わない。
+   - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp_epoch, id)` の新しいほうが先）。`score` は `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
+   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5 の後の結果の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5 の後の結果と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5 の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
    - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補は飛ばして次を見る。
    - 合計が `min(min_results, limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける。弱い候補は常に普通の行のすべてより後に来る。
    - 検索は、普通の行にも弱い候補にも何も書かず、どの行の TTL も変えない（§3.3／§3.4／§3.6）。
@@ -1932,6 +1933,7 @@ _SOFT_BREAKS = (
   "vector_min_cos":           0.83,
   "relative_min_score_ratio": 0.6,
   "min_results":              3,
+  "weak_related_bonus":       0.025,
   "version_order_enabled":    true,
   "version_sim_threshold":    0.98,
   "version_min_chars":        100,
@@ -1959,6 +1961,7 @@ _SOFT_BREAKS = (
 - `search_result_limit` — `search_memory` が返す最大件数。
 - `vector_min_cos` / `relative_min_score_ratio` / `version_order_enabled` / `version_sim_threshold` / `version_min_chars` — 検索結果の整形（[§3.14](#314-検索結果の整形)）。`vector_min_cos`（0.83）と `version_sim_threshold`（0.98）は `multilingual-e5-base` で計測した値。別の `embedding_model` では計測し直すこと。`vector_min_cos` の妥当な範囲は 0.80〜0.88（低くすると再現率が上がり関連の薄い行も増える、高くすると結果が短くなり関連行も落ちやすい）。変更は MCP サーバープロセスの再起動時に反映される（MCP クライアントを再起動する）。
 - `min_results` — 下限を通った結果がこの件数に満たないとき、足りない分を**弱い候補**（下限で落ちた候補）で補う。別の見出しの下に出す（既定 `3`、[§3.14](#314-検索結果の整形) の手順 6）。`0` で補充しない。MCP サーバーのプロセスを起動し直すと効く。
+- `weak_related_bonus` — 弱い候補を補うときの関連語の加点の重み（既定 `0.025`、[§3.14](#314-検索結果の整形) の手順 6）。`0` で加点しない。MCP サーバーのプロセスを起動し直すと効く。
 - `dedup_threshold` と `context_char_limit`（v1.6.x）は**廃止** — 既存の `config.json` にあっても無視される（削除する必要はない）。
 - `min_score` — `filter_score`（`time_decay` と `b_session` を掛けないスコア、[§3.6](#36-ランキング式)）がこの値未満の結果を除外（既定 `0.2`）。`0.0` で無効化。**フィルタは語彙リランク（[§3.6](#36-ランキング式)）の後に適用される** — フレーズ一致・coverage の加点を受けたスコアで判定するため、融合スコアが閾値直下でもリランク加点で救済されうる。
 - `search_query_max_chars` — クエリから使う最大文字数（既定 `2000`；埋め込みモデルが ~512 トークンで飽和）。
@@ -1995,7 +1998,7 @@ _SOFT_BREAKS = (
 | `version_min_chars`, `min_results` | 整数 | ≥ 0 |
 | `half_life_days` | 数値 | > 0 |
 | `bm25_min_threshold`, `rerank_weight`, `rerank_phrase_weight` | 数値 | ≥ 0 |
-| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch` | 数値 | 0〜1 |
+| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus` | 数値 | 0〜1 |
 | `server_port` | 整数 | 1〜65535 |
 | `context_max_chars` | 整数 | 2000〜10000 |
 | `bind_host` | 文字列 | 何でもよい（`127.0.0.1` 以外の値は警告を出す、§3.15） |
@@ -2168,12 +2171,12 @@ n3mc-lite --init
 **方法 A は、AI がフックを登録し、確かめたところで終わる。利用者に残る作業は、完全な再起動だけである。**利用者に設定ファイルを編集させてはならない。どのクライアントも使っていないパッケージのままフェーズ 1 を終えてはならない。`pip install -e .` が成功したら、すぐに次を行え。
 
 1. **この PC の入口を見つける。**`pip install -e .` を実行した Python の scripts フォルダ(`python -c "import sysconfig; print(sysconfig.get_path('scripts'))"`、venv なら `Scripts\` / `bin/`)に、`n3mc-lite`、`n3mc-lite-hook`、`n3mc-lite-stop-hook`、`n3mc-workingmemory`(Windows では `.exe`)があることを確かめよ。コマンド名ではなく**絶対パス**を使え。Claude Code は、scripts フォルダを含まない `PATH` でコマンドを動かすことがある。
-2. **Claude Code に MCP の入口を登録する。**`claude mcp add n3mc-workingmemory -s user -- <n3mc-workingmemory の絶対パス>` を実行せよ。user スコープに `n3mc-workingmemory` がすでにあり、そのコマンドが手順 1 のパスと違う(またはこの PC に存在しない)ときは、先に `claude mcp remove n3mc-workingmemory -s user` を実行してから足し直せ。`claude` コマンドが `PATH` に無いときは、代わりに `~/.claude.json` の最上位の `mcpServers` に項目 `{"type": "stdio", "command": "<絶対パス>", "args": [], "env": {}}` を書け。その前にファイルをバックアップし、ほかのキーはすべて残し、同じフォルダの一時ファイルに書いてから置き換える形で書け。プロジェクトの `.mcp.json` にある `n3mc-workingmemory` の項目は消してはならない。その中の絶対パスがこの PC に存在しないときだけ、手順 1 のパスに書き換えよ(§1 の確認 3)。**理由**：Claude Code は MCP とフックでつなぐ。評価(§10 の項目 1〜6、付録 B のフェーズ 3)は、再起動した Claude Code のセッションの MCP のツールで行う。
+2. **Claude Code に MCP の入口を登録しない。** Claude Code はフック(手順 3)で、Claude デスクトップアプリは MCP(手順 4)でつなぐ。Claude Code にすでにある `n3mc-workingmemory` の項目(user スコープ、またはプロジェクトの `.mcp.json`)は、そのままにする。利用者が Claude Code を MCP でつないでもよいからである。評価の MCP の確かめ(§10「項目 1〜6 でのツールの呼び方」)のときだけ、Claude Code に入口を登録し、終わったら外す。
 3. **フックを登録する**:`<n3mc-lite の絶対パス> --init` を実行せよ(§12)。これはフックと許可ルールを `~/.claude/settings.json` に書き、ほかの項目(ほかの N3MC 製品のフックを含む、§14)はすべて残す。**プラグイン `n3mc-workingmemory` が有効なら（`~/.claude/settings.json` の `enabledPlugins`。`--init` も知らせる）、止めて利用者に選ばせよ**：プラグインの MCP の入口は PyPI のコードを `uvx` で動かし、生成したコードとは `code_version` が違う（§3.15）。そのため、プラグインの MCP の入口と、このインストールのフックと CLI が、呼び出しのたびに互いのサーバーを止めて起動し直す。次を示せ：`The n3mc-workingmemory plugin is enabled. Choose one: (a) keep the plugin and remove this generated installation (pip uninstall n3memorycore-mcp-lite), or (b) disable the plugin (/plugin disable n3mc-workingmemory@neuralnexusnote), then run this setup step again.` 答えを待て。(b) なら、利用者がプラグインを無効にしたあとで手順 3 をもう一度行え。
 4. **Claude Desktop**:上の「Claude Desktop」の「自動の登録」の 1〜5 を行い、手順 1 の絶対パスを入れた pip の項目を、デスクトップアプリの設定ファイルに書き込め。利用者に項目を示して手で足させてはならない。デスクトップアプリが入っていなければ、この手順を飛ばし、最後のメッセージでそう伝えよ。
 5. **再起動を頼む前に確かめる。**
    - §10 項目 7.1 のフックの関門が `OK` を出力する。
-   - `claude` が使えるなら、`claude mcp get n3mc-workingmemory` が手順 1 の絶対パスと `Connected` を示す。
+   - デスクトップアプリの設定ファイルに、手順 1 の絶対パスの `n3mc-workingmemory` の項目がある(手順 4。アプリが入っていなければ飛ばす)。
    - `<n3mc-lite の絶対パス> --search "setup check"` が `# Recalled Memory Context` で始まる塊を出力する(これで常駐サーバーが起動する。初回の起動はモデルのダウンロードで数分かかることがある — 「まだ起動中」の代わりの出力でよい。その後、本当の結果か `_No memories found._` が出るまで繰り返せ)。
    - `n3mc-workingmemory` を自分で一度起動し、stdio で MCP の `initialize` を送ってから `tools/list` を送り、§4.3 の 7 つのツールがそろうことを確かめてから(応答は 2 秒以内に来る、§4.6)、その stdin を閉じよ。
    - どれかが失敗したら、直してやり直せ。動かないセットアップのまま渡してはならない。
@@ -2403,7 +2406,7 @@ n3mcmcp-lite/
 | `TestConditionalWrites`（*Redis*） | `HSET_IF_EXISTS` は、レコードがあれば書き込んで TTL を保ち、なければ何も作らない。`SCAN` のあとに消えたレコードに対する `repair_memory` はキーを作らず、`reembedded` に数えない。保存・検索・修復のあと、テスト DB のすべてのキー（テスト用の印を除く）に TTL がある |
 | `TestHangulFiller` | `U+3164`、`U+115F`、`U+1160`、`U+FFA0`、`U+2800` だけの本文は見える文字なしとして拒否される。見える文字と一緒なら verbatim に保存される |
 | `TestPluginHook`（追加分） | プラグインのスクリプトが §8 の MCP のツールのルールを書き、`settings.json` をアトミックに置き換える。フォールバックの文面に "or the permission script failed" が入る。`uvx` がないときは、§8 の案内の文が入る |
-| `TestWeakMatches`（*Redis*） | 下限を通った行が 1 件で `min_results: 3` なら、弱い候補が 2 件その後に足され、`filter_score` の順に並び、`_weak` の印が付く、`vector_min_cos` 未満の候補は実際の cos で足される、`min_results: 0` では何も足さない、十分な件数が通ったときは足さない、`limit` が `min_results` より小さければ合計はその上限まで、1 つの親ドキュメントの 2 つのチャンクのヒットは弱い候補 1 行になり、すでに結果にある親は足さない、`filter_score` が `1e-6` 未満の候補は足さない、**どの行の `access_count` も変わらない**（弱い候補も普通の行も）、空のクエリ、または空白だけのクエリでは弱い候補を足さない、既定の設定は `min_results: 3` |
+| `TestWeakMatches`（*Redis*） | 下限を通った行が 1 件で `min_results: 3` なら、弱い候補が 2 件その後に足され、`filter_score` の順に並び、`_weak` の印が付く、`vector_min_cos` 未満の候補は実際の cos で足される、`min_results: 0` では何も足さない、十分な件数が通ったときは足さない、`limit` が `min_results` より小さければ合計はその上限まで、1 つの親ドキュメントの 2 つのチャンクのヒットは弱い候補 1 行になり、すでに結果にある親は足さない、`filter_score` が `1e-6` 未満の候補は足さない、**どの行の `access_count` も変わらない**（弱い候補も普通の行も）、空のクエリ、または空白だけのクエリでは弱い候補を足さない、既定の設定は `min_results: 3`、普通の行の先頭の別々の 2 往復が共有し質問にない語を含む弱い候補が、`filter_score` のより高い候補より先に来る（1 つの往復の 2 行だけでは加点しない。`weak_related_bonus: 0` では `filter_score` の順）、`related_terms('[claude 1/2] N3MCの設定を Amber で [code omitted]')` は `n3mc`・`の設`・`設定`・`定を`・`amber`、`weak_related_bonus` の既定は `0.025` |
 | `TestGuardReleasedOnAnyFailure`（*Redis*） | 短い本文と長い本文で：`turn_id: 12` の保存は失敗し、`mem:sha:` / `docsha:` のキーを残さず、そのあと同じ本文を保存できる。`agent_name`・`session_id`・`turn_id` の単独のサロゲートは除かれ、記録は保存される。サロゲートのないフィールドは変わらずに入る |
 | `TestPluginHookAsciiStdout` | `uvx` がないとき、フックの標準出力は ASCII だけの 1 行で、`json.loads` すると `systemMessage` に日本語の案内がそのまま入っている |
 | `TestLocalhostIpv4First` | ホストの `localhost` は、`127.0.0.1` に TCP でつながれば `127.0.0.1` になり（利用者名とパスワードは残る）、何も待ち受けていなければそのまま。ほかのホストは変えない。`localhost` のテスト用の URL が 1 秒以内につながる（§3.3） |
@@ -2543,7 +2546,7 @@ pytest tests/ -v -k "not TestEmbedding"
 > - 一時的にするのはデータフォルダだけにする。`HOME` / `USERPROFILE` を替えるときも、`HF_HOME` は本物のモデルのキャッシュ（`~/.cache/huggingface`）を指したままにする（約 1.1 GB のモデルの再ダウンロードを防ぐ）。
 > - pytest（§9）は、直している途中は関係するテストのファイルだけを流す。全体は、この評価の前に 1 回だけ流す（上のとおり）。
 
-> **項目 1〜6 でのツールの呼び方**：各ツールは **MCP で**呼ぶ。方法 A のあとに再起動した Claude Code のセッションの `n3mc-workingmemory` のツールを使う（付録 B のフェーズ 3）。確かめは、利用者の呼び出しと同じ道を通る：MCP の入口（薄いクライアント、§4.6）、常駐サーバー、Redis。項目 1 の前に、`claude mcp get n3mc-workingmemory` が `Connected` を示し、セッションに §4.3 の 7 つのツールがあることを確かめる。**ツールがなければ、止めて、利用者に Claude Code の再起動を頼む（§8 のひな形）。CLI に切り替えてはならない。** Claude Code がツールの許可を求めたとき（たとえば `delete_memories_by_session`）は、許可する。報告には、項目ごとに使った道を書く。項目 1 の (d) はサーバー側の関数のマイクロベンチマークで、項目 1 の Redis が止まったときの確かめは項目 10 の MCP の入口で行う（項目 1 を参照）。項目 10 でも、一時的なフォルダで MCP の入口を確かめる。
+> **項目 1〜6 でのツールの呼び方**：各ツールは **MCP で**、利用者の呼び出しと同じ道で呼ぶ：MCP の入口（薄いクライアント、§4.6）、常駐サーバー、Redis。セットアップは Claude デスクトップアプリにだけ MCP を登録する（Claude Code はフックを使う）ので、この確かめでは次のどちらかを行う。(a) 確かめの間だけ、Claude Code に入口を登録する：`claude mcp add n3mc-workingmemory -s user -- <n3mc-workingmemory の絶対パス>` を実行し、利用者に Claude Code の再起動を頼み（§8 のひな形）、`claude mcp get n3mc-workingmemory` が `Connected` を示し、セッションに §4.3 の 7 つのツールがあることを確かめてから項目 1〜6 を行い、終わったら入口を外して（`claude mcp remove n3mc-workingmemory -s user`）利用者に伝える。(b) 入口を持つ Claude デスクトップアプリで項目 1〜6 を行うよう利用者に頼み、結果を貼ってもらう。**CLI に切り替えてはならない。** Claude Code がツールの許可を求めたとき（たとえば `delete_memories_by_session`）は、許可する。報告には、項目ごとに使った道（MCP でつないだ Claude Code か、Claude デスクトップアプリか）を書く。項目 1 の (d) はサーバー側の関数のマイクロベンチマークで、項目 1 の Redis が止まったときの確かめは項目 10 の MCP の入口で行う（項目 1 を参照）。項目 10 でも、一時的なフォルダで MCP の入口を確かめる。
 
 1. **常駐速度テスト**: 次を分けて測る：(a) MCP の入口の `initialize` への答え（記録する）、(b) サーバーの起動から `/health` が答えるまで（記録する。ライブラリの import に約 10 秒かかる、§3.9）、(c) モデルを読み込んだあとの最初の検索（記録する）、(d) その後の検索 10 回の中央値。(d) はサーバー側の処理（埋め込み + Redis の KNN/BM25 + ランキング）として、`processor` / `database` の関数を直接呼ぶマイクロベンチで測る。**合格：(d) が CPU 環境で 0.5s 以内。** (a)〜(c) は PC によるので、報告するが判定しない。Redis Stack が起動していない状態で呼び出した場合、サーバーがクラッシュせず「Redis Stack を起動してください」のヒントを返すことも併せて確認せよ。これは項目 10 の MCP の入口（`redis_url` を §9 のテスト用の Redis にした一時的なデータフォルダ）で確かめる：`docker pause redis-stack-test` をしてツールを呼び、そのあと `docker unpause redis-stack-test`。**利用者の Redis は決して止めたり一時停止したりしない**：永続化を切ってある（§3.4）ので、再起動するとすべての記憶が消える。（サーバーが動いている間 PID ファイルがあること、`config.json` を直した後の次の呼び出しで新しいサーバーが起動することも確かめよ。）
 
@@ -2609,7 +2612,7 @@ pytest tests/ -v -k "not TestEmbedding"
 
 > 項目 1〜9 は、利用者の Redis を使う本物のインストールで行う（項目 1〜6 は Claude Code の MCP のツールで）。ただし項目 1 の Redis が止まったときの確かめと、項目 8 の失敗する保存の確認は、テスト用の Redis で行う。
 >
-> **自律評価は MCP で行い、フックを使う確かめ（項目 7〜9）は行わない。** 検証レポートでは項目 7〜9 を行わない。フックのコードは pytest（§9 の Layer 5）が確かめる。項目 7.1 の関門は、方法 A のセットアップの確かめ（§8）としてだけ使う。項目 10 と 11 は、一時的なデータフォルダと自分のポートを使う。
+> **項目 7〜9 は、セットアップが Claude Code に登録するフックを確かめる。利用者のターンと同じ道で、Claude Code のセッションで行う。** 項目 1〜6 は MCP で行う（上の「項目 1〜6 でのツールの呼び方」）。フックのコードは pytest（§9 の Layer 5）も確かめる。項目 7〜9 は本物のインストールで行う。保存を失敗させる確かめは §9 のテスト用の Redis を使い、利用者の Redis は決して使わない。項目 10 と 11 は、一時的なデータフォルダと自分のポートを使う。
 
 ---
 
@@ -3028,7 +3031,7 @@ Lite 版は §3.6 に記載したハイブリッド + 時間減衰ランカー�
 
 > **生成は本体のセッションで行い、サブエージェントに任せない。** この指示書を実装する AI は、コード・テストとそれらの変更を、利用者が見ているセッションで自分で書く。実装、作り直し、直し、テストを、サブエージェント（バックグラウンドのエージェント、Task / Agent ツール）に任せてはならない。サブエージェントは渡された説明しか知らず、この指示書の全体と利用者の意図を知らない。利用者に聞くこともできず、正しくても誤っていても同じ調子で報告を返す。サブエージェントは読むだけの作業（探す、比べる、レビューする）にだけ使い、その結果は、何かを変える前に本体のセッションで確かめる。
 
-> **この付録は人間向けの操作ガイドです。** 各フェーズで ``` 内のプロンプトをコピーして Claude Code に貼り付けてください。AI が自動で次のフェーズに進むことはありません。方法 A は、Claude Code に**フック**と **MCP の入口**の両方を登録する（§8）。MCP のツールは、再起動したあとの Claude Code の中（§10 項目 1〜6）と、テスト用のフォルダで薄いクライアントを通して（§10 項目 10）試す。
+> **この付録は人間向けの操作ガイドです。** 各フェーズで ``` 内のプロンプトをコピーして Claude Code に貼り付けてください。AI が自動で次のフェーズに進むことはありません。方法 A は、Claude Code に**フック**を、Claude デスクトップアプリに **MCP の入口**を登録する（§8）。MCP のツールは、§10 の項目 1〜6 では MCP で（その確かめの間だけ Claude Code に登録するか、Claude デスクトップアプリであなたが行う）、§10 の項目 10 ではテスト用のフォルダで薄いクライアントを通して試す。
 
 | フェーズ | あなたがやること | 使うモデル |
 |---|---|---|
@@ -3044,7 +3047,7 @@ Lite 版は §3.6 に記載したハイブリッド + 時間減衰ランカー�
 > 再起動前のチェックリスト：
 > 1. `pip install -e .`（または再インストール）で最新コードがインポートパスに載っているか確認
 > 2. フックが登録済みか確認：§10 項目 7.1 の関門が `OK` を出力する（[§8](#8-クライアント設定)、§12 参照）
-> 3. `~/.claude/settings.json` に CLI の許可ルール（`Bash(python -m n3mc_mcp.cli --search *)` …。[§8 自動許可](#自動許可claude-code-固有) 参照）があり、`claude mcp get n3mc-workingmemory` が `Connected` を示すか確認
+> 3. `~/.claude/settings.json` に CLI の許可ルール（`Bash(python -m n3mc_mcp.cli --search *)` …。[§8 自動許可](#自動許可claude-code-固有) 参照）があるか確認。セットアップは Claude Code に MCP を登録しない。§10 の項目 1〜6 は、その確かめの間だけ登録する（§10「項目 1〜6 でのツールの呼び方」）。
 > 4. Redis Stack が起動していること（`docker ps` で確認、無ければ `docker start redis-stack` または `docker run -d --name redis-stack -p 127.0.0.1:6379:6379 redis/redis-stack-server:latest`）
 > 5. Claude Code を**完全に終了 → 再起動**（**Windows**：右上 × ボタンや `/exit` だけでは残ることがあるため、**タスクマネージャ**で `Claude` / `claude` 関連プロセスをすべて終了させる。サーバーの新しい起動を計測するときは、コマンドラインに `n3mc_mcp.cli --run-server` を含む `python.exe` も終了させる）
 > 6. サーバー起動の後の最初の検索は、multilingual-e5-base（~1.1 GB）の HF キャッシュ未生成なら 2〜10 分。その間、フックは「まだ起動中」の代わりの出力か、通知付きのキーワードだけの結果を出力する（§3.9）
@@ -3120,17 +3123,18 @@ save_memory で 1 件保存し、search_memory で見つかることを確かめ
 
 ### フェーズ 3：自律評価（Evidence Report）
 
-> **先に Claude Code を完全終了 → 再起動してから以下を実行**（上記 "⚠️ フェーズ 3 の前に Claude Code の再起動が必須" 参照）。再起動せずに実行すると、セッションに MCP のツールがなく（MCP の登録は起動のときに読まれる）、変更したインストールのフックも効いていないことがあるので、項目 1〜6 を MCP で行えず、§10-1 のサーバー起動の後の初回の計測もできません。
+> **先に Claude Code を完全終了 → 再起動してから以下を実行**（上記 "⚠️ フェーズ 3 の前に Claude Code の再起動が必須" 参照）。再起動せずに実行すると、変更したインストールのフックが効いていないことがあり、§10-1 のサーバー起動の後の初回の計測もできません。項目 1〜6 は MCP で行います（§10「項目 1〜6 でのツールの呼び方」）。Claude Code で行うときは、先にそのための入口を登録するので、もう一度の再起動が要ります。
 
 モデルは **Sonnet** または **Opus**（自律評価項目の検証は Sonnet で十分。Opus に渡せばよりシビアな採点になりやすい）。再起動後に以下を貼り付けてください。
 
 ```
 n3mcmcp-lite について：
 指示書 §10 の自律評価（Evidence Report）を実行してください。
-項目 1〜6 にはこの Claude Code のセッションの MCP のツール（n3mc-workingmemory）を使い、
-ツールがなければ止めて、Claude Code の再起動を私に頼んでください。項目 7〜9（フックを
-使う確かめ）は行わないでください。項目 10 には MCP クライアントのテストを使い、
-項目ごとに使った道（MCP か CLI か）を書いて、§10 の項目 1〜6、10、11 を順に検証し、各項目を
+項目 1〜6 は、§10「項目 1〜6 でのツールの呼び方」のとおり MCP で行ってください：
+その項目の間だけ Claude Code に MCP の入口を登録する（頼まれたら私が Claude Code を
+再起動し、終わったら入口を外す）か、Claude デスクトップアプリでの確かめを私に頼んでください。
+項目 7〜9（フックの確かめ）はこの Claude Code のセッションで、項目 10 は MCP クライアントの
+テストで、項目 11 も含めて順に行い、項目ごとに使った道を書いて、各項目を
 ⭐⭐⭐⭐⭐ で採点した Evidence Report を生成してください。
 
 特に以下を明示的に記録してください：

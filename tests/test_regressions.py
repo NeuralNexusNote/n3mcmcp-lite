@@ -932,6 +932,32 @@ class TestWeakMatches:
         assert int(rconn.hget("mem:" + ids["wk mid"]["id"], "access_count")) == 0
         assert int(rconn.hget("mem:" + ids["wk strong"]["id"], "access_count")) == 0
 
+    @pytest.mark.parametrize("seed_turns, bonus, expected", [
+        (("a", "b"), 0.025, "Amber was found in the attic"),
+        (("a", "a"), 0.025, "Spare lantern"),   # one turn alone does not make a related term
+        (("a", "b"), 0, "Spare lantern"),       # weak_related_bonus 0: filter_score order
+    ])
+    def test_related_term_bonus(self, db, cfg, monkeypatch, seed_turns, bonus, expected):
+        cfg["lexical_rerank_enabled"] = False
+        cfg["weak_related_bonus"] = bonus
+        qv = fake_vector("weak query words")
+        specs = [("Amber marker", 0.95, seed_turns[0]), ("Amber trail", 0.94, seed_turns[1]),
+                 ("Amber was found in the attic", 0.78, "c"), ("Spare lantern", 0.79, "d")]
+        specs += [(f"Inventory item {i}", 0.70, f"f{i}") for i in range(8)]
+        vecs = {c: _vec_with_cos(qv, cos) for c, cos, _ in specs}
+        monkeypatch.setattr(P, "embed_many",
+                            lambda texts, kind="passage", no_wait=False: [vecs.get(t, qv) for t in texts])
+        for c, _, turn in specs:
+            assert db.save_memory(c, session_id="S", turn_id=turn)["status"] == "saved"
+        normal, weak, _ = db.search("weak query words")
+        assert sorted(r["content"] for r in normal) == ["Amber marker", "Amber trail"]
+        assert [r["content"] for r in weak] == [expected]
+
+    def test_related_terms_split(self):
+        assert P.related_terms("[claude 1/2] N3MCの設定を Amber で [code omitted]") == {
+            "n3mc", "の設", "設定", "定を", "amber"}  # "で": hiragana only
+        assert CF.DEFAULTS["weak_related_bonus"] == 0.025
+
     def test_min_results_zero(self, db, cfg, monkeypatch):
         cfg["min_results"] = 0
         self._setup(db, monkeypatch, [("wz strong", 0.99), ("wz mid", 0.8)])
