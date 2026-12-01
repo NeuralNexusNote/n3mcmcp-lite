@@ -2630,7 +2630,7 @@ pytest tests/ -v -k "not TestEmbedding"
 
 6. **Bulk-delete-by-session test (`delete_memories_by_session`)**: Confirm that working memory belonging to a finished project/task can be wiped without waiting for the 7-day TTL.
    1. Pick a unique `session_id` (e.g. `eval-cleanup-YYYY-MM-DD`) and call `save_memory` several times under that session_id, covering **multiple shapes**:
-      - a short single record (a 2–10-char string such as `はい` / `ok`)
+      - a short single record (a 2–10-char string such as `了解です` / `noted`; use a string not saved in item 5, which an exact-duplicate check would reject)
       - a medium single record (a few dozen to a few hundred chars carrying one fact)
       - **a long body that exceeds `chunk_threshold` (default 400)** — the server auto-splits it into a parent document (`doc:<uuid>`) plus child chunks.
    2. Before deletion, confirm via `search_memory(query=..., session_id=<the test session>)` that the records are retrievable, and via `list_memories` that the parent shows the `[doc×N]` tag.

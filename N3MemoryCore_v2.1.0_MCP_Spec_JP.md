@@ -2618,7 +2618,7 @@ pytest tests/ -v -k "not TestEmbedding"
 
 6. **session_id 一括削除テスト（`delete_memories_by_session`）**: 不要になったプロジェクト／タスクのワーキングメモリを TTL を待たずに整理できることを確認せよ。
    1. 一意な `session_id`（例: `eval-cleanup-YYYY-MM-DD`）を決め、その session_id を渡しながら **複数の異なる形態**のレコードを `save_memory` する：
-      - 短い single レコード（例: `はい` / `ok` などの 2〜10 文字）
+      - 短い single レコード（例: `了解です` / `noted` などの 2〜10 文字。項目 5 で保存した文と同じ文は完全一致の重複として断られるので、別の文にする）
       - 中程度の single レコード（数十〜数百字の事実 1 件）
       - **`chunk_threshold`（既定 400）字を超える長文**（→ サーバが親ドキュメント `doc:<uuid>` ＋複数チャンクに自動分解する）
    2. 削除前に `search_memory(query=..., session_id=<対象 session_id>)` で該当レコードがヒットすること、`list_memories` で `[doc×N]` タグ付き親ドキュメントが見えていることを確認する。
