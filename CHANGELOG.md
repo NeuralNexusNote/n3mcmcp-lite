@@ -20,6 +20,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   order do not change. This helps a fact told over several exchanges
   (multi-session conversations such as LoCoMo).
 
+### Docs
+- The steps for a Python that the AI client cannot see yet also say to close every
+  AI client and to quit Claude from the "^" at the right end of the taskbar.
+
 ## [2.1.0] — 2026-11-27
 
 A search writes nothing to a record, `recall_thread` stays in the session of the turn, and the default
