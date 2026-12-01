@@ -4,10 +4,14 @@ import json
 import os
 import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 
 import pytest
 
 from n3mc_mcp import cli, context, lite_hook, lite_stop_hook, paths
+from n3mc_mcp import database as D
+from n3mc_mcp import processor as P
 
 HEAD = "# Recalled Memory Context\nSource: N3MC Lite (7-day working memory)"
 
@@ -122,7 +126,9 @@ class TestTranscriptRecovery:
         return d
 
     def _a(self, *parts, **kw):
-        d = {"type": "assistant", "message": {"role": "assistant", "content": list(parts)}}
+        # Claude Code writes the time of every transcript line; a reply recovered without one is not saved
+        d = {"type": "assistant", "message": {"role": "assistant", "content": list(parts)},
+             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
         d.update(kw)
         return d
 
@@ -356,7 +362,8 @@ class TestTranscriptUnicodeLineBreaks:
         return {"type": "user", "message": {"role": "user", "content": text}}
 
     def _a(self, text):
-        return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
+        return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
+                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
 
     @pytest.mark.parametrize("sep", SEPS)
     def test_raw_separator_kept(self, tmp_path, sep):
@@ -483,3 +490,164 @@ class TestTtlFromAudit:
     def test_stop_line_not_found(self):
         assert cli._stop_audit_epoch("s", "nothing like this") is None
         assert cli._stop_audit_epoch("s", "") is None
+
+
+DAY = 86400
+WEEK = 604800
+
+
+def _iso(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _transcript(tmp_path, reply, reply_ts=None, question="q"):
+    a = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}
+    if reply_ts is not None:
+        a["timestamp"] = _iso(reply_ts)
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": question}}) + "\n"
+                 + json.dumps(a) + "\n", encoding="utf-8")
+    return t
+
+
+def _stop_line(session, text, epoch):
+    paths.append_audit({"ts": _iso(epoch), "hook": "Stop", "raw": "",
+                        "payload": {"session_id": session, "last_assistant_message": text}})
+
+
+def _filler(nbytes):
+    line = {"ts": _iso(time.time()), "hook": "UserPromptSubmit", "raw": "x" * 4000, "payload": {}}
+    n = nbytes // 4100 + 2
+    for _ in range(n):
+        paths.append_audit(line)
+
+
+class TestPrevReplyTime:
+    """A reply recovered from the transcript keeps the life it had: never a new 7 days."""
+
+    def _run(self, monkeypatch, tmp_path, transcript, session="s-prev"):
+        monkeypatch.setenv(paths.AUDIT_TS_ENV, _iso(time.time()))
+        _submit("the new question", session=session, transcript=transcript)
+
+    def _check_user_saved(self, rconn):
+        recs = {r["content"].decode(): r for r in _records(rconn)}
+        assert rconn.ttl("mem:" + recs["[user] the new question"]["id"].decode()) > WEEK - 60
+        return recs
+
+    def test_stop_line_in_range(self, server, rconn, tmp_path, monkeypatch):
+        old = time.time() - 8 * DAY
+        _stop_line("s-prev", "eight day old reply", old)
+        self._run(monkeypatch, tmp_path, _transcript(tmp_path, "eight day old reply", old - 2))
+        recs = self._check_user_saved(rconn)
+        assert "[claude] eight day old reply" not in recs
+
+    def test_stop_line_out_of_range(self, server, rconn, tmp_path, monkeypatch):
+        old = time.time() - 8 * DAY
+        _stop_line("s-prev", "eight day old reply", old)
+        _filler(cli.AUDIT_SCAN_BYTES + 1)
+        assert cli._stop_audit_epoch("s-prev", "eight day old reply") is None
+        self._run(monkeypatch, tmp_path, _transcript(tmp_path, "eight day old reply", old - 2))
+        recs = self._check_user_saved(rconn)
+        assert "[claude] eight day old reply" not in recs
+
+    def test_stop_line_rotated(self, server, rconn, tmp_path, monkeypatch):
+        old = time.time() - 8 * DAY
+        _stop_line("s-prev", "eight day old reply", old)
+        a = str(paths.audit_path())
+        os.replace(a, a + ".1")
+        self._run(monkeypatch, tmp_path, _transcript(tmp_path, "eight day old reply", old - 2))
+        recs = self._check_user_saved(rconn)
+        assert "[claude] eight day old reply" not in recs
+
+    def test_same_text_other_turn(self, server, rconn, tmp_path, monkeypatch):
+        # An old turn's Stop line has the same text; this reply is 5 hours old and its own Stop line is lost.
+        _stop_line("s-prev", "same short reply", time.time() - 8 * DAY)
+        five = time.time() - 5 * 3600
+        self._run(monkeypatch, tmp_path, _transcript(tmp_path, "same short reply", five))
+        recs = self._check_user_saved(rconn)
+        ttl = rconn.ttl("mem:" + recs["[claude] same short reply"]["id"].decode())
+        assert WEEK - 5 * 3600 - 120 < ttl <= WEEK - 5 * 3600
+
+    def test_own_stop_line_preferred(self, server, rconn, tmp_path, monkeypatch):
+        five = time.time() - 5 * 3600
+        _stop_line("s-prev", "five hour old reply", five + 3)
+        self._run(monkeypatch, tmp_path, _transcript(tmp_path, "five hour old reply", five))
+        recs = self._check_user_saved(rconn)
+        ttl = rconn.ttl("mem:" + recs["[claude] five hour old reply"]["id"].decode())
+        assert WEEK - 5 * 3600 - 120 < ttl <= WEEK - 5 * 3600 + 3
+
+    def test_time_unknown_not_saved(self, server, rconn, tmp_path, monkeypatch):
+        self._run(monkeypatch, tmp_path, _transcript(tmp_path, "reply without any time"))
+        recs = self._check_user_saved(rconn)
+        assert "[claude] reply without any time" not in recs
+        audit = [json.loads(x) for x in open(paths.audit_path(), encoding="utf-8")]
+        assert any(r.get("reason") == "previous_reply_time_unknown" for r in audit)
+
+    def test_entry_time(self, tmp_path):
+        t = _transcript(tmp_path, "r", 1_700_000_000.5)
+        assert cli._last_assistant_entry(str(t), "next") == ("r", 1_700_000_000.5)
+        assert cli._last_assistant_entry(str(_transcript(tmp_path, "r")), "next") == ("r", None)
+        assert cli._last_assistant_from_transcript(str(t), "next") == "r"
+
+    def test_stop_match_rules(self):
+        now = time.time()
+        _stop_line("s", "text", now - 100)
+        _stop_line("s", "text", now - 50)
+        _stop_line("s", "text", now - 10)
+        assert abs(cli._stop_audit_epoch("s", "text") - (now - 10)) < 0.01
+        assert abs(cli._stop_audit_epoch("s", "text", not_before=now - 60) - (now - 50)) < 0.01
+        assert cli._stop_audit_epoch("s", "text", not_before=now) is None
+
+
+class TestFixedDeadline:
+    """The end of a hook save is fixed by written_at; the embedding time does not lengthen it."""
+
+    def _slow(self, monkeypatch, seconds):
+        def embed(text, kind="passage", no_wait=False):
+            time.sleep(seconds)
+            return None
+
+        def embed_many(texts, kind="passage", no_wait=False):
+            time.sleep(seconds)
+            return None
+        monkeypatch.setattr(P, "embed", embed)
+        monkeypatch.setattr(P, "embed_many", embed_many)
+
+    @pytest.mark.parametrize("body", ["short deadline body", "long deadline sentence. " * 40])
+    def test_expired_during_embedding(self, db, rconn, monkeypatch, body):
+        db.cfg["ttl_seconds"] = 3
+        self._slow(monkeypatch, 1.6)
+        r = db.save_memory(body, written_at=time.time() - 2)
+        assert r == {"status": "expired", "saved": False}
+        assert not [k for k in rconn.scan_iter("*") if k.startswith((b"mem:", b"doc:", b"docsha:"))]
+
+    @pytest.mark.parametrize("body", ["short fixed body", "long fixed sentence. " * 40])
+    def test_all_keys_end_together(self, db, rconn, monkeypatch, body):
+        self._slow(monkeypatch, 1.2)
+        written = time.time() - 100
+        r = db.save_memory(body, written_at=written)
+        assert r["saved"]
+        end = int(written * 1000) + WEEK * 1000
+        keys = [k for k in rconn.scan_iter("*") if k.startswith((b"mem:", b"doc:", b"docsha:"))]
+        assert len(keys) == (2 if "id" in r else 2 + r["chunks"])
+        assert {rconn.pexpiretime(k) for k in keys} == {end}
+        db.search("fixed", session_id=None)
+        assert {rconn.pexpiretime(k) for k in keys} == {end}
+        assert WEEK - 103 <= r["ttl_seconds"] <= WEEK - 100
+
+    def test_without_written_at_counts_from_write(self, db, rconn):
+        r = db.save_memory("a save from MCP")
+        assert r["ttl_seconds"] == WEEK
+        assert rconn.ttl("mem:" + r["id"]) > WEEK - 5
+
+    def test_duplicate_and_expired_differ(self, db):
+        assert db.save_memory("twice saved", written_at=time.time() - 10)["status"] == "saved"
+        assert db.save_memory("twice saved", written_at=time.time() - 10)["status"] == "duplicate"
+        assert db.save_memory("too old", written_at=time.time() - 8 * DAY)["status"] == "expired"
+
+    def test_expire_at_ms(self):
+        assert D.expire_at_ms(WEEK, None) is None
+        assert D.expire_at_ms(WEEK, 1000.0, now=1100.0) == 1000 * 1000 + WEEK * 1000
+        assert D.expire_at_ms(WEEK, 2000.0, now=1000.0) is None
+        for bad in (True, "1000", float("nan"), float("inf")):
+            assert D.expire_at_ms(WEEK, bad, now=1100.0) is None

@@ -30,9 +30,21 @@ INDEX_NAME = "n3mc_idx"
 ROLE_PREFIXES = ("[user", "[claude")
 
 _SAVE_WITH_GUARD = """
-local ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2])
+local mode = ARGV[2]
+local v = ARGV[3]
+if mode == 'at' then
+  local t = redis.call('TIME')
+  local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+  if now >= tonumber(v) then return -1 end
+end
+local ok
+if mode == 'at' then
+  ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PXAT', v)
+else
+  ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', v)
+end
 if not ok then return 0 end
-local idx = 3
+local idx = 4
 for i = 2, #KEYS do
   local n = tonumber(ARGV[idx]); idx = idx + 1
   local args = {}
@@ -40,7 +52,11 @@ for i = 2, #KEYS do
     args[#args + 1] = ARGV[idx]; args[#args + 1] = ARGV[idx + 1]; idx = idx + 2
   end
   redis.call('HSET', KEYS[i], unpack(args))
-  redis.call('EXPIRE', KEYS[i], ARGV[2])
+  if mode == 'at' then
+    redis.call('PEXPIREAT', KEYS[i], v)
+  else
+    redis.call('EXPIRE', KEYS[i], v)
+  end
 end
 return 1
 """
@@ -182,6 +198,21 @@ def remaining_ttl(ttl: int, written_at=None, now=None) -> int:
     if elapsed <= 0:
         return ttl
     return ttl - int(elapsed)
+
+
+def expire_at_ms(ttl: int, written_at=None, now=None):
+    """The fixed end of a hook save (§3.3, §12.6): written_at + ttl_seconds, in UNIX milliseconds. The save
+    script compares it with the Redis clock and writes it with PXAT / PEXPIREAT, so the time spent on the
+    embedding before the write does not lengthen the record's life. None where remaining_ttl() keeps
+    ttl_seconds (no written_at, not a finite number, or in the future): that save expires ttl_seconds after
+    the write."""
+    if written_at is None or isinstance(written_at, bool) or not isinstance(written_at, (int, float)):
+        return None
+    if not math.isfinite(written_at):
+        return None
+    if float(written_at) >= (time.time() if now is None else now):
+        return None
+    return int(float(written_at) * 1000) + int(ttl) * 1000
 
 
 def _check_field(name, value):
@@ -483,9 +514,11 @@ class Database:
             session_id = self.default_session
         threshold = int(cfg.get("chunk_threshold", 400))
         overlap = int(cfg.get("chunk_overlap", 100))
-        ttl = remaining_ttl(int(cfg.get("ttl_seconds", 604800)), written_at)
+        ttl_full = int(cfg.get("ttl_seconds", 604800))
+        ttl = remaining_ttl(ttl_full, written_at)
         if ttl <= 0:
             return {"status": "expired", "saved": False}
+        deadline = expire_at_ms(ttl_full, written_at)
         prefix = f"[{role}] " if role else ""
         client = self._require()
         now = datetime.now(timezone.utc)
@@ -521,9 +554,13 @@ class Database:
             })
             if vec is not None:
                 fields["embedding"] = pack_vector(vec)
-            ok = self._run_save(gkey, rid, ttl, [(MEM_PREFIX + rid, fields)])
+            ok = self._run_save(gkey, rid, ttl, [(MEM_PREFIX + rid, fields)], deadline)
+            if ok < 0:
+                return {"status": "expired", "saved": False}
             if not ok:
                 return {"status": "duplicate", "saved": False}
+            if deadline is not None:
+                ttl = max(1, (deadline - int(time.time() * 1000)) // 1000)
             result = {"status": "saved", "saved": True, "id": rid, "ttl_seconds": ttl}
         else:
             stored_doc = prefix + body
@@ -560,10 +597,14 @@ class Database:
                 if vecs is not None:
                     f["embedding"] = pack_vector(vecs[i])
                 records.append((MEM_PREFIX + cid, f))
-            ok = self._run_save(gkey, pid, ttl, records)
+            ok = self._run_save(gkey, pid, ttl, records, deadline)
+            if ok < 0:
+                return {"status": "expired", "saved": False}
             if not ok:
                 existing = client.get(gkey)
                 return {"status": "duplicate", "saved": False, "parent_id": _s(existing)}
+            if deadline is not None:
+                ttl = max(1, (deadline - int(time.time() * 1000)) // 1000)
             result = {"status": "saved", "saved": True, "parent_id": pid, "chunks": n, "saved_count": n,
                       "ids": chunk_ids, "ttl_seconds": ttl}
         if self.cfg.get("_config_unreadable"):
@@ -575,9 +616,12 @@ class Database:
             add_warning(result, w, d)
         return result
 
-    def _run_save(self, guard_key, owner_value, ttl, records) -> bool:
+    def _run_save(self, guard_key, owner_value, ttl, records, expire_at=None) -> int:
+        """1 saved, 0 duplicate (the guard exists), -1 expired (expire_at, in UNIX ms, is already past by the
+        Redis clock; nothing is written). With expire_at the guard and every record end at that fixed time;
+        without it they end ttl seconds after the write."""
         keys = [guard_key] + [k for k, _ in records]
-        argv = [owner_value, str(ttl)]
+        argv = [owner_value] + (["at", str(int(expire_at))] if expire_at is not None else ["ex", str(ttl)])
         for _key, fields in records:
             argv.append(str(len(fields)))
             for fk, fv in fields.items():
@@ -589,7 +633,7 @@ class Database:
         except redis.ResponseError:
             self._release_guard(guard_key, owner_value, records[0][0])
             raise
-        return bool(int(res or 0))
+        return int(res or 0)
 
     def _release_guard(self, guard_key, owner_value, record_key):
         try:
@@ -854,8 +898,15 @@ class Database:
                 owner.append(i)
         ce = processor.rerank_scores(model, query, pairs)
         best = [None] * len(rows)
-        for i, c in zip(owner, ce):
+        per_row = {}
+        for i, c, t in zip(owner, ce, pairs):
             best[i] = c if best[i] is None else max(best[i], c)
+            per_row.setdefault(i, []).append((float(c), t))
+        for i, r in enumerate(rows):
+            if r.get("_doc") and r.get("_rerank_texts"):
+                order = sorted(range(len(per_row.get(i, []))), key=lambda k: -per_row[i][k][0])
+                texts = list(r["_rerank_texts"])
+                r["_evidence"] = [texts[k] for k in order if k < len(texts)] or texts
         return best
 
     def _cross_rerank(self, rows, query, no_model_wait):

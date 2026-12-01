@@ -47,13 +47,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   result still shows the parent's full text.
 - **A hook save expires 7 days after its `audit.log` line.** The hook entry
   passes the time of its audit line to the save (`N3MC_AUDIT_TS`, `/buffer`
-  `written_at`), and the TTL is shortened by the time since then. A reply that
-  the Stop hook failed to save and that the next message recovers from the
-  transcript counts from the Stop hook's audit line, so it no longer lasts 7
-  days from the later recovery. A save whose 7 days are already over answers
-  `expired` and writes nothing. MCP and CLI saves are unchanged.
+  `written_at`), and the guard and every record are written to expire at
+  `written_at` + 7 days (`PXAT` / `PEXPIREAT`), so the time spent on the
+  embedding does not lengthen it. A reply that the Stop hook failed to save
+  and that the next message recovers from the transcript counts from its own
+  Stop line, or else from its transcript time; a reply whose time is not known
+  is not saved, so a resumed old session cannot give an expired reply another
+  7 days. A save whose 7 days are already over answers `expired` and writes
+  nothing. MCP and CLI saves are unchanged.
 
 ### Fixed
+- **The answer in a long parent document is no longer cut off.** When a
+  result is too long for `context_max_chars`, a parent document row is shown
+  as an excerpt of the chunks that matched the search (best first, with an
+  `Excerpt of this …` line) instead of its first characters, so the MCP
+  `search_memory` text and the hook block keep the answer the search ranked
+  first. A result that fits is shown as before.
 - **A deleted text can be saved again.** A record saved without a role whose
   text starts with `[user] ` and that has a `turn_id` kept its duplicate guard
   after `delete_memory` or `delete_memories_by_session`, so saving the same

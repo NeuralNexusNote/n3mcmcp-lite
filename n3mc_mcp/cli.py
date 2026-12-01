@@ -64,6 +64,7 @@ AUDIT_ROTATE_BYTES = 50 * 1024 * 1024
 TURN_FILE_MAX_AGE = 30 * 86400
 TRANSCRIPT_TAIL_BYTES = 5 * 1024 * 1024
 AUDIT_SCAN_BYTES = 2 * 1024 * 1024
+STOP_MATCH_SLACK = 5
 PLUGIN_KEY = "n3mc-workingmemory@neuralnexusnote"
 _SYSTEM_PROMPT_PREFIXES = ("<task-notification>", "<agent-message from=", "<system-reminder>")
 
@@ -770,10 +771,9 @@ def _write_turn_id(session_id, turn_id):
         _err(f"could not write the turn_id file: {e}")
 
 
-def _audit_epoch():
-    """The time of this hook call's audit.log line (N3MC_AUDIT_TS, set by the hook entry), or None."""
-    ts = os.environ.get(paths.AUDIT_TS_ENV, "")
-    if not ts:
+def _epoch_of(ts):
+    """An ISO 8601 time with a UTC offset (or Z) as UNIX seconds; None for anything else."""
+    if not isinstance(ts, str) or not ts:
         return None
     try:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
@@ -784,10 +784,17 @@ def _audit_epoch():
     return dt.timestamp()
 
 
-def _stop_audit_epoch(session_id, text):
-    """The time of the newest Stop line of audit.log (its last AUDIT_SCAN_BYTES) of this session whose
+def _audit_epoch():
+    """The time of this hook call's audit.log line (N3MC_AUDIT_TS, set by the hook entry), or None."""
+    return _epoch_of(os.environ.get(paths.AUDIT_TS_ENV, ""))
+
+
+def _stop_audit_epoch(session_id, text, not_before=None):
+    """The time of a Stop line of audit.log (its last AUDIT_SCAN_BYTES) of this session whose
     last_assistant_message holds text: a reply recovered from the transcript expires ttl_seconds after it.
-    None when there is none."""
+    With not_before (the reply's own transcript time), the earliest such line at or after it
+    (STOP_MATCH_SLACK seconds of slack), so a Stop line of another turn with the same text is not taken; without
+    it, the newest. None when there is none."""
     want = (text or "").strip()
     if not want:
         return None
@@ -799,6 +806,7 @@ def _stop_audit_epoch(session_id, text):
             data = f.read()
     except OSError:
         return None
+    found = None
     for line in reversed(data.split(b"\n")):
         try:
             rec = json.loads(line.decode("utf-8", errors="replace"))
@@ -812,12 +820,24 @@ def _stop_audit_epoch(session_id, text):
         msg = p.get("last_assistant_message")
         if not isinstance(msg, str) or want not in sanitize_surrogates(msg):
             continue
-        try:
-            dt = datetime.fromisoformat(str(rec.get("ts", "")).replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        return dt.timestamp() if dt.tzinfo is not None else None
-    return None
+        t = _epoch_of(str(rec.get("ts", "")))
+        if t is None:
+            continue
+        if not_before is None:
+            return t
+        if t >= not_before - STOP_MATCH_SLACK:
+            found = t if found is None else min(found, t)
+    return found
+
+
+def _prev_reply_written_at(session_id, text, reply_ts):
+    """written_at of a reply recovered from the transcript (§12.6 step 0): the time of its Stop line, else
+    its own transcript time. None when neither is known: such a reply is not saved, because a new
+    ttl_seconds would let an old reply outlive its 7 days."""
+    t = _stop_audit_epoch(session_id, text, not_before=reply_ts)
+    if t is not None:
+        return t
+    return reply_ts
 
 
 def _hook_save(cfg, server_ok, content, role, session_id, turn_id, written_at=None):
@@ -866,6 +886,13 @@ def _notify_redis_unreachable(cfg):
 
 def _last_assistant_from_transcript(transcript_path, current_prompt):
     """The last text block of Claude's previous reply (Free's rules, §12.5), or None."""
+    return _last_assistant_entry(transcript_path, current_prompt)[0]
+
+
+def _last_assistant_entry(transcript_path, current_prompt):
+    """(text, time) of Claude's previous reply: the text as _last_assistant_from_transcript gives it, and the
+    UNIX time of the transcript line it came from (its "timestamp"; None when missing or without an
+    offset). (None, None) when there is no previous reply."""
     if not transcript_path or not isinstance(transcript_path, str):
         raise ValueError("no transcript_path")
     with open(transcript_path, "rb") as f:
@@ -911,16 +938,17 @@ def _last_assistant_from_transcript(transcript_path, current_prompt):
             if first and current_prompt is not None and text.strip() == current_prompt.strip():
                 first = False
                 continue
-            return None
+            return None, None
         first = False
+        when = _epoch_of(obj.get("timestamp"))
         if isinstance(content, list):
             texts = [p.get("text") for p in content if isinstance(p, dict) and p.get("type") == "text"
                      and isinstance(p.get("text"), str) and p.get("text").strip()]
             if texts:
-                return texts[-1]
+                return texts[-1], when
         elif isinstance(content, str) and content.strip():
-            return content
-    return None
+            return content, when
+    return None, None
 
 
 def hook_submit(raw: str, uvx=False) -> str:
@@ -947,16 +975,20 @@ def hook_submit(raw: str, uvx=False) -> str:
         except (NotSent, NoAnswer) as e:
             _err(f"repair: {e}")
     try:
-        prev = _last_assistant_from_transcript(payload.get("transcript_path"), text)
+        prev, prev_ts = _last_assistant_entry(payload.get("transcript_path"), text)
     except Exception as e:  # noqa: BLE001
         paths.append_audit({"hook": "UserPromptSubmit", "stage": "transcript_unreadable",
                             "reason": f"{type(e).__name__}: {e}"[:200]})
-        prev = None
+        prev, prev_ts = None, None
     if prev:
         prev = sanitize_surrogates(prev)
         prev_turn = _read_turn_id(session_id)
-        _hook_save(cfg, server_ok, prev, "claude", session_id, prev_turn,
-                   written_at=_stop_audit_epoch(session_id, prev) or _audit_epoch())
+        prev_at = _prev_reply_written_at(session_id, prev, prev_ts)
+        if prev_at is None:
+            paths.append_audit({"hook": "UserPromptSubmit", "stage": "skipped",
+                                "reason": "previous_reply_time_unknown"})
+        else:
+            _hook_save(cfg, server_ok, prev, "claude", session_id, prev_turn, written_at=prev_at)
     new_turn = str(uuid.uuid4())
     _write_turn_id(session_id, new_turn)
     try:

@@ -1,4 +1,5 @@
 """The search result text, the `# Recalled Memory Context` block, and its size limit (spec §3.14, §3.17, §12.7)."""
+import re
 from datetime import datetime, timezone
 
 from .processor import purify
@@ -14,6 +15,8 @@ NO_EVIDENCE_NOTE = ("_(No stored record answers this question; the rows below ar
 CUT_LINE = "_(cut here to keep this block within the context limit.)_"
 HIT_SEP = "\n\n---\n\n"
 NOTICE_PREFIX = "> ⚠️ N3MC notice: "
+EXCERPT_GAP = "[…]"
+_CHUNK_LABEL = re.compile(r"^\[(?:user|claude)(?: \d+/\d+)?\] ")
 
 
 def omitted_line(n: int) -> str:
@@ -43,11 +46,44 @@ def fmt_saved(ts) -> str:
         return str(ts)
 
 
-def render_hit(row: dict) -> str:
+def excerpt_note(row: dict) -> str:
+    n = len(purify(row.get("content", "")))
+    how = (f"recall_thread / --recall-thread {row['turn_id']}" if row.get("turn_id")
+           else "the CLI --search with the same keywords (not limited)")
+    return (f"_(Excerpt of this {n:,}-character document: the part(s) that matched this search, best first. "
+            f"The rest is left out to keep this block within the context limit. Full text: {how}.)_")
+
+
+def _excerpt_texts(row: dict) -> list:
+    """The matched chunks of a parent row (best first), without the role label the save put on each
+    chunk: the label is not part of the saved text."""
+    out = []
+    for t in row.get("_evidence") or row.get("_rerank_texts") or []:
+        t = _CHUNK_LABEL.sub("", purify(t), count=1).strip()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def render_hit(row: dict, excerpt: bool = False) -> str:
     tag = f"[doc×{row.get('chunk_count', 0)}] " if row.get("_doc") else ""
     turn = f" turn={row['turn_id']}" if row.get("turn_id") else ""
     head = f"### {tag}[{row['id']}]{turn} score={float(row.get('score', 0.0)):.3f} saved={fmt_saved(row.get('timestamp'))}"
+    if excerpt and row.get("_doc"):
+        parts = _excerpt_texts(row)
+        if parts:
+            body = "\n".join(f"{EXCERPT_GAP} {p} {EXCERPT_GAP}" for p in parts)
+            return head + "\n" + excerpt_note(row) + "\n" + body
     return head + "\n" + purify(row.get("content", ""))
+
+
+def _shorter(full: list, rows: list) -> list:
+    """Each hit as an excerpt where that is shorter than its full text (§3.17 step 2)."""
+    out = []
+    for text, row in zip(full, rows):
+        ex = render_hit(row, excerpt=True)
+        out.append(ex if context_size(ex) < context_size(text) else text)
+    return out
 
 
 def notice_lines(notices) -> list:
@@ -80,6 +116,20 @@ def render_search(normal_rows, weak_rows, notices=(), head="", tail="", max_char
         return out
     kept = list(normal)
     omitted = 0
+    while len(kept) > 3:
+        kept.pop()
+        omitted += 1
+        out = _assemble(head, notices, kept, omitted, weak, tail, ne)
+        if fits(out, max_chars):
+            return out
+    # step 2: long parent documents as excerpts of their matched chunks, with every row back
+    normal = _shorter(normal, normal_rows)
+    weak = _shorter(weak, weak_rows)
+    kept = list(normal)
+    omitted = 0
+    out = _assemble(head, notices, kept, omitted, weak, tail, ne)
+    if fits(out, max_chars):
+        return out
     while len(kept) > 3:
         kept.pop()
         omitted += 1
