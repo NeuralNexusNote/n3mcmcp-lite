@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "n3memorycore-mcp-lite"
-version = "2.2.0"
+version = "2.2.1"
 description = "N3MemoryCore MCP Lite - ephemeral 7-day hybrid-search memory over Redis Stack"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = { file = "LICENSE" }
@@ -79,7 +79,7 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/NeuralNexusNote/n3mcmcp-lite"
 Repository = "https://github.com/NeuralNexusNote/n3mcmcp-lite"
-Documentation = "https://github.com/NeuralNexusNote/n3mcmcp-lite/blob/main/N3MemoryCore_v2.2.0_MCP_Spec_EN.md"
+Documentation = "https://github.com/NeuralNexusNote/n3mcmcp-lite/blob/main/N3MemoryCore_v2.2.1_MCP_Spec_EN.md"
 Issues = "https://github.com/NeuralNexusNote/n3mcmcp-lite/issues"
 Changelog = "https://github.com/NeuralNexusNote/n3mcmcp-lite/releases"
 
@@ -109,8 +109,8 @@ include = [
     "/LICENSE",
     "/NOTICE",
     "/PHILOSOPHY.md",
-    "/N3MemoryCore_v2.2.0_MCP_Spec_EN.md",
-    "/N3MemoryCore_v2.2.0_MCP_Spec_JP.md",
+    "/N3MemoryCore_v2.2.1_MCP_Spec_EN.md",
+    "/N3MemoryCore_v2.2.1_MCP_Spec_JP.md",
     "/pyproject.toml",
 ]
 
