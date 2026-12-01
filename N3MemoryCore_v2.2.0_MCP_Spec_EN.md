@@ -105,7 +105,7 @@ Claude desktop app ─(MCP, stdio)─▶ n3mc-workingmemory ───┘
 | Rule 0 and the search reminder named `n3mc-longtermmemory` as the persistent memory | **(display change)** They name `n3mc-pro`, `n3mc-pg` and `n3mc-longtermmemory` (the MCP registrations of N3MC MCP Pro, its PostgreSQL edition and the earlier MCP Pro) (§5 (1), (2)) |
 | Method A edited `claude_desktop_config.json` | The AI backs the file up and replaces only the `n3mc-workingmemory` entry (§8 "Automatic registration") |
 
-**What did not change**: the PyPI name `n3memorycore-mcp-lite`, the Python package `n3mc_mcp`, the MCP command and server name `n3mc-workingmemory` (alias `n3mc-mcp-lite`), the seven tools with the same names, arguments and output texts (except that the `search_memory` text is now kept within `context_max_chars`, §3.17), the Redis layout and settings (`redis_url`, `N3MC_REDIS_URL`), the 7-day TTL counted from the save, the data folder `~/.n3mc-workingmemory` (`N3MC_DATA_DIR`), the plugin name `n3mc-workingmemory`, and the search and save rules of §3 apart from the changes in the table above. Records saved by v1.12.2 stay readable (the same keys and fields; the index is created again once, see the table).
+**What did not change**: the PyPI name `n3memorycore-mcp-lite`, the Python package `n3mc_mcp`, the MCP command and server name `n3mc-workingmemory` (aliases `n3mc-mcp-lite` and `n3memorycore-mcp-lite`), the seven tools with the same names, arguments and output texts (except that the `search_memory` text is now kept within `context_max_chars`, §3.17), the Redis layout and settings (`redis_url`, `N3MC_REDIS_URL`), the 7-day TTL counted from the save, the data folder `~/.n3mc-workingmemory` (`N3MC_DATA_DIR`), the plugin name `n3mc-workingmemory`, and the search and save rules of §3 apart from the changes in the table above. Records saved by v1.12.2 stay readable (the same keys and fields; the index is created again once, see the table).
 
 ---
 
@@ -302,6 +302,7 @@ n3memorycore-mcp-lite/
 |---|---|---|
 | `n3mc-workingmemory` | `n3mc_mcp.__main__:run` | MCP thin client (the command the Claude desktop app starts) |
 | `n3mc-mcp-lite` | `n3mc_mcp.__main__:run` | Deprecated alias of `n3mc-workingmemory` (pre-1.5 configs) |
+| `n3memorycore-mcp-lite` | `n3mc_mcp.__main__:run` | Same name as the PyPI package, so that `uvx n3memorycore-mcp-lite` (how the MCP registry entry `server.json` and other package-name launchers start a server) finds an executable |
 | `n3mc-lite` | `n3mc_mcp.cli:main` | CLI for Claude Code and humans (§13) |
 | `n3mc-lite-hook` | `n3mc_mcp.lite_hook:main` | UserPromptSubmit hook (§12) |
 | `n3mc-lite-stop-hook` | `n3mc_mcp.lite_stop_hook:main` | Stop hook (§12) |
@@ -1310,7 +1311,7 @@ Its mechanics are those of the MCP entry of N3MC MCP Pro v1.0.0 §4.6; its tools
 | Item | Value |
 |---|---|
 | Module | `n3mc_mcp/server.py` (`run()`; `__main__.py` calls it) |
-| Commands | `n3mc-workingmemory`, alias `n3mc-mcp-lite` |
+| Commands | `n3mc-workingmemory`, aliases `n3mc-mcp-lite` and `n3memorycore-mcp-lite` |
 | Transport | stdio only |
 | Library | `mcp` 1.x (`>=1.0.0,<2.0.0`), the low-level `mcp.server.lowlevel.Server` and `mcp.server.stdio.stdio_server` |
 | `serverInfo` | `name` = `n3mc-workingmemory`, `version` = `__version__` |
@@ -2525,7 +2526,7 @@ No model. The thin client's handlers are called as functions with the HTTP sende
 
 | Test class | What it covers |
 |---|---|
-| `TestThinNames` | `n3mc-workingmemory` and `n3mc-mcp-lite` map to `n3mc_mcp.__main__:run`; `serverInfo.name` is `n3mc-workingmemory`; `pyproject.toml` declares version `2.2.0` and `mcp>=1.0.0,<2.0.0` |
+| `TestThinNames` | `n3mc-workingmemory`, `n3mc-mcp-lite` and `n3memorycore-mcp-lite` map to `n3mc_mcp.__main__:run`; `serverInfo.name` is `n3mc-workingmemory`; `pyproject.toml` declares version `2.2.0` and `mcp>=1.0.0,<2.0.0` |
 | `TestThinTools` | `tools/list` gives the seven definitions of §5 (3) verbatim without a server; the instructions are the text of §5 (1) verbatim; the handler is registered with `validate_input=False` (or without it when refused) |
 | `TestForwarding` | Each tool is sent as `POST /tools/<name>?nudge=1` with its arguments, and the answer's text is returned unchanged (byte for byte); `session_id` is filled for `search_memory` / `save_memory` only when missing (argument → `N3MC_SESSION_ID` → the process UUID, the same for every call); `agent_name` is filled (argument → `N3MC_AGENT_NAME` → `clientInfo.name` → empty; a blank argument with no other source becomes empty, never the spaces); an exception in the handler gives exactly `Error: <message>` + `_NUDGE_GENERIC`; no result has `isError` set; `importance: "nan"` reaches the server and gets Lite's JSON (no SDK validation error) |
 | `TestThinNoServer` | With no server / still starting / start failed / another folder's server: `save_memory` saves directly (no `embedding` field, `warning` and `detail` of §4.6); the other tools return the texts of §4.6; Redis down too → the backend error JSON; `delete_memory` / `delete_memories_by_session` and `--delete` / `--delete-session`: not sent → "Nothing was deleted", completed → the normal answer, answer lost after the delete (timeout patched in) → `"status": "unknown"` |

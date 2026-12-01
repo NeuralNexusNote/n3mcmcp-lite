@@ -9,6 +9,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+- **`uvx n3memorycore-mcp-lite` starts the server.** The package had no
+  executable with its own name, so launching it by package name (as the MCP
+  registry entry `server.json` and other package-name launchers do) failed with
+  "executable not found". A console script `n3memorycore-mcp-lite` (the same
+  entry point as `n3mc-workingmemory`) is added; the existing commands do not
+  change. It takes effect with the next PyPI release.
+
 ---
 
 ## [2.2.0] — 2026-12-01
