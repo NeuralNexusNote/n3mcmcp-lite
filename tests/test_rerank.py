@@ -60,12 +60,21 @@ class TestHelpers:
 
     @pytest.mark.parametrize("q", ["販売開始日はいつ？", "担当は誰ですか", "どこで買える？", "価格はいくら",
                                    "何日に出しますか", "どれがいい？", "締め切りは", "When is the launch?",
-                                   "how much does it cost"])
+                                   "how much does it cost", "容量は何 GB ですか？", "何km 走った",
+                                   "なぜやめたのですか", "どうして遅いの", "どうやって直した？",
+                                   "担当者のメールアドレスを教えて", "売上目標を教えてください。", "名前を知りたいです",
+                                   "移行は決まりましたか？", "テストは通っていますか", "締め切りは昨日でしたか",
+                                   "Why did the batch fail?", "How do we handle refunds?",
+                                   "Tell me the name of the CEO.", "Did we sign the contract?",
+                                   "Has the app been released?"])
     def test_fact_questions(self, q):
         assert P.is_fact_question(q)
 
     @pytest.mark.parametrize("q", ["いつか行きたい", "誰でも使える", "どこかに置いた", "何か案を出して",
-                                   "これを直してください", "README を短くして", "", "いつ" * 100])
+                                   "これを直してください", "README を短くして", "", "いつ" * 100,
+                                   "なぜか動かない", "どうしても直したい", "教えてくれてありがとう",
+                                   "この関数を直してもらえますか？", "ライセンスを確認したい", "これでいいですか？",
+                                   "Can you fix this?", "show me the diff", "ありがとうございました"])
     def test_not_fact_questions(self, q):
         assert not P.is_fact_question(q)
 
@@ -111,6 +120,25 @@ class TestCrossRerank:
         _use_model(monkeypatch, FakeModel({"answer": 0.9}))
         rows = [_row(1, "close words", 0.9), _row(2, "the answer", 0.8)]
         out = _db(rerank_alpha=0.0)._cross_rerank(rows, "q", False)
+        assert [r["id"] for r in out] == ["id1", "id2"]
+
+    def test_score_not_filter_score_breaks_equal_model_scores(self, monkeypatch):
+        # same model score, same filter_score: the higher score (newer record, less time decay) comes first,
+        # even against a slightly higher model score of the old record
+        _use_model(monkeypatch, FakeModel({"old": 0.97, "new": 0.95}))
+        old = _row(1, "restart plan old", 0.745, ts=1000)
+        new = _row(2, "restart plan new", 0.745, ts=2000)
+        old["score"], new["score"] = 0.29, 0.742            # filter_score × time_decay
+        out = _db()._cross_rerank([new, old], "q", False)
+        assert [r["id"] for r in out] == ["id2", "id1"]
+        assert (out[1]["score"], out[1]["filter_score"]) == (0.29, 0.745)
+
+    def test_clear_model_win_beats_time_decay(self, monkeypatch):
+        _use_model(monkeypatch, FakeModel({"answer": 0.95, "chatter": 0.1}))
+        old = _row(1, "the answer", 0.8, ts=1000)
+        new = _row(2, "chatter", 0.8, ts=2000)
+        old["score"] = 0.2
+        out = _db()._cross_rerank([new, old], "q", False)
         assert [r["id"] for r in out] == ["id1", "id2"]
 
     def test_only_candidates_reordered(self, monkeypatch):

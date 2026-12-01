@@ -794,7 +794,8 @@ class Database:
 
     def _cross_rerank(self, rows, query, no_model_wait):
         """§3.14 step 7: reorder the first rerank_candidates rows by rerank_alpha × model score +
-        (1 − rerank_alpha) × filter_score ÷ the top filter_score among them. score and filter_score stay;
+        (1 − rerank_alpha) × score ÷ the top score among them (score holds time_decay and b_session, so
+        they still take part in the order). score and filter_score stay;
         the model's score goes into rerank_score. Any failure keeps the rows as they were."""
         cfg = self.cfg
         if not cfg.get("rerank_enabled", True) or len(rows) < 2:
@@ -812,8 +813,8 @@ class Database:
         except Exception as e:  # noqa: BLE001
             print(f"[n3mc-lite] Warning: rerank skipped ({type(e).__name__}: {e})", file=sys.stderr)
             return rows
-        top = max(r["filter_score"] for r in head) or 1.0
-        blend = {id(r): alpha * c + (1 - alpha) * r["filter_score"] / top for r, c in zip(head, ce)}
+        top = max(r["score"] for r in head) or 1.0
+        blend = {id(r): alpha * c + (1 - alpha) * r["score"] / top for r, c in zip(head, ce)}
         for r, c in zip(head, ce):
             r["rerank_score"] = round(float(c), 6)
         ordered = sorted(head, key=lambda r: (blend[id(r)], self._newest_key(r)), reverse=True)

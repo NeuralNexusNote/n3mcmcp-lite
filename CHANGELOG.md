@@ -23,15 +23,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   cut, the first `rerank_candidates` (20) rows are reordered by
   `rerank_alpha` (0.6) × the score of `hotchpotch/japanese-reranker-xsmall-v2`
   (about 150 MB, `sentence-transformers` `CrossEncoder`, no new dependency)
-  + the rest × `filter_score` ÷ the top `filter_score`. `score` and
+  + the rest × `score` ÷ the top `score` (so time decay and the session match
+  still take part in the order). `score` and
   `filter_score` are not rewritten. The resident server loads the model in the
   background after the embedding model; a hook search does not wait for it,
   and a missing model or a failed scoring keeps the order. New settings
   `rerank_enabled`, `rerank_model`, `rerank_alpha`, `rerank_query_chars`,
   `rerank_candidates`.
 - **No answer rows for a fact question that no record answers** (step 5c).
-  For a short question that asks for a fact (いつ・誰・どこ・いくら・何日 …,
-  who / when / where / how much …), when no row reaches the rerank-score floor
+  For a short question that asks for a fact (いつ・誰・どこ・いくら・何日・なぜ・
+  どうやって・〜を教えて・〜ましたか …, who / when / where / why / how /
+  tell me / Did …? …), when no row reaches the rerank-score floor
   (`evidence_min_rerank` 0.1 with kana or kanji, `evidence_min_rerank_latin`
   0.02 without), the rows become weak matches and the output adds a line that
   no stored record answers the question. New setting `evidence_gate_enabled`.

@@ -661,14 +661,19 @@ def rerank_scores(model, query, texts):
     return [float(x) for x in model.predict([(query, t) for t in texts], batch_size=16)]
 
 
-# A question that asks for a stored fact (when, who, where, how much, which, what + counter or particle), and not
-# its indefinite forms (いつか, どこか, 何か, 何度, 誰でも ...), or a short question that ends with は.
+# A question that asks for a stored fact (when, who, where, how much, which, what + counter, unit or particle, why,
+# how, a request to be told (教えて, 知りたい, tell me), a yes/no question about what happened), and not its
+# indefinite forms (いつか, どこか, 何か, 何度, 誰でも ...), or a short question that ends with は.
 FACT_QUESTION_RE = re.compile(
     r"いつ(?!か|でも|も|までも)|(?:誰|だれ)(?!か|でも|も)|どこ(?!か|でも|にも|も)|どちら|どっち|いくら(?!でも|か)"
     r"|何(?=日|時|曜|番|人|円|回|年|月|件|個|名|分|歳|色|語|階|台|枚|本|社|の|を|に|で(?!も)|が|は)"
+    r"|何 ?(?=[A-Za-z])|なぜ(?!か)|どうして(?!も)|どうやって"
     r"|なに(?!か|も|より)|なん(?=日|時|曜|番|人|円|回|年|月|件|個|名|分|歳)|(?<!な)どの(?!よう)"
     r"|どれ(?=が|を|に|で|は|です|くらい|ぐらい|[?？]|$)|は[?？]?$"
-    r"|\b(?:who|when|where|which|what|how (?:much|many|long|old))\b", re.I)
+    r"|(?:教えて|おしえて)(?:ください|下さい|くれ|ほしい|欲しい)?[。.!！?？]*$|知りたい(?:です)?[。.!！?？]*$"
+    r"|(?:ました|でした|ています)か[。.?？]*$"
+    r"|\b(?:who|when|where|which|what|why|how)\b|^tell me\b"
+    r"|^(?:did|does|do|is|are|was|were|has|have)\b.*\?$", re.I)
 FACT_QUESTION_MAX_CHARS = 120
 # Kana and kanji (CJK ideographs, their extensions and compatibility forms, half-width katakana)
 _KANA_KANJI_RE = re.compile(r"[぀-ヿㇰ-ㇿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
