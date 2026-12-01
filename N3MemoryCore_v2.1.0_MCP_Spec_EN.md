@@ -239,7 +239,7 @@ The Lite exists to demonstrate the N3MemoryCore MCP surface on the Claude Market
 >
 > Git is not required. If the code was received as a copy instead of a `git clone`, continue without git.
 
-> **⚠️ First-run download**: `sentence-transformers` downloads the `multilingual-e5-base` model (~1.1 GB) on first tool use. The server will appear unresponsive during this time — this is expected. Subsequent starts complete in seconds once cached.
+> **⚠️ First-run download**: `sentence-transformers` downloads the `multilingual-e5-base` model (~1.1 GB) on first tool use. The server will appear unresponsive during this time — this is expected. Subsequent starts complete in seconds once cached. The rerank model `hotchpotch/japanese-reranker-xsmall-v2` (about 150 MB, §3.14 step 5b) is also downloaded once. When it cannot be fetched, search runs without the rerank (it does not stop). No extra pip package is needed (it uses the `CrossEncoder` of `sentence-transformers`).
 
 > **Important: Character Limits (Design Constraints)**
 > - Hook saves (Claude Code): every non-empty message and reply is saved whole, with no length or skip-pattern filter; long ones take the parent-document path below (§3.16).
@@ -285,7 +285,7 @@ n3memorycore-mcp-lite/
 ├── tests/                          # pytest suite (§9)
 │   ├── conftest.py
 │   ├── test_database.py  test_processor.py  test_server.py  test_regressions.py
-│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py
+│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_rerank.py
 └── examples/
     └── claude_desktop_config.json  # the desktop registration of §8 (no claude_code_mcp.json: Claude Code uses hooks)
 ```
@@ -585,7 +585,7 @@ Set `lexical_rerank_enabled: false` in config to skip this pass (candidates are 
 | Value | Formula | Used for |
 |---|---|---|
 | `score` | `(cos_sim × 0.7 + keyword_relevance × 0.3) × time_decay × b_local × b_session` + rerank boost | The order of the results and the `score=` shown |
-| `filter_score` | `(cos_sim × 0.7 + keyword_relevance × 0.3) × b_local` + rerank boost | `min_score` (§3.6) and the relative cut (§3.14 step 5), and the order of the weak matches (§3.14 step 6) |
+| `filter_score` | `(cos_sim × 0.7 + keyword_relevance × 0.3) × b_local` + rerank boost | `min_score` (§3.6) and the relative cut (§3.14 step 5), the cross-encoder rerank (§3.14 step 5b), and the order of the weak matches (§3.14 step 6) |
 
 `time_decay` and `b_session` decide **which records come first**, not whether a record is shown: a 3-day-old record or one saved before the server restarted (another `session_id`) still appears when it is as relevant as the top hit, just lower in the list. The rerank boost is added to both values.
 
@@ -745,6 +745,8 @@ The server's `_main()` runs these steps in order, **before** the stdio loop begi
 > Measured on Windows 11: `initialize` answered at 9.5 s, first `save_memory` at 15 s. Any code that spawns a process after stdio has started has the same hazard.
 >
 > **Thread safety**: the background load above can race with the "first tool call," so `get_model()` may be invoked from two threads at once. Protect the singleton with **double-checked locking** (`threading.Lock`).
+
+> **The rerank model** (§3.14 step 5b): when `rerank_enabled` is `true`, the resident server loads the rerank model at start on a separate background thread, after the lock of the embedding model is free (`start_rerank_background_load()`, guarded by its own lock). A failed load is handled as for the embedding model (one line to `stderr`, no new attempt for 60 seconds), but search does not stop: it skips the rerank, with no notice.
 
 Step 1 must complete before the server accepts tool calls. Steps 2, 3 and 4 are best-effort — an unreachable Redis, or one without RediSearch (step 3), does not stop the process but disables the tools until it is usable again (each tool call retries). **Step 4 must be backgrounded as noted above.**
 
@@ -981,16 +983,31 @@ Do not simply rank every KNN candidate. With `multilingual-e5`, even unrelated r
    - Inside each group, re-order the rows newest first by `(timestamp_epoch, id)` (`id` is a UUIDv7, so rows saved in the same second are still ordered). **Every position keeps its score** — only the rows move, so the newest version inherits the group's best score. Mark **every row of a group of two or more** with `_version_group` (the group number, starting at 1) — also when the newest version was already on top and nothing moved, so the old versions survive the relative cut below. Nothing is deleted. Parent documents saved before `chunk_ids` existed have no representative and are not grouped.
    - 0.98 was measured with `multilingual-e5-base`: the same setting re-made → 1.0; settings with the same shape but different values → 0.88–0.91; different items inside one long reply → at most 0.95.
 5. **Relative cut** — drop results whose **`filter_score`** is below `relative_min_score_ratio` (default `0.6`) × the highest `filter_score`, except rows marked `_version_group` (old versions stay visible next to the new one). `0.0` disables it. Step 4 moves rows while each position keeps its `score`; `filter_score` moves with the position in the same way.
-6. **Minimum-results fill with weak matches** — when fewer than `min(min_results, limit)` results remain after step 5 (`limit` is the `search_memory` argument, or `search_result_limit`), add the shortfall from the candidates that **this search fetched but steps 2, 3 or 5 dropped**:
+   - **5a. Collapsing identical content** — results with exactly the same content are reduced to a single entry at the highest position. That entry keeps the **ranking values** of its position (`score`, `filter_score`, the raw `cos_sim` and `keyword_relevance`, `_version_group`, `rerank_score`; a ranking value the row at that position lacks is not carried) and takes **every other value** (`id`, `timestamp`, `timestamp_epoch`, `turn_id`, `session_id`, `agent_name`, `parent_id` and so on) from the **newest record** (the newer `(timestamp_epoch, id)`). Hook records are de-duplicated per exchange (§3.8), so the same message (such as "yes") saved in several exchanges becomes several records with the same text. Why: moving only some values gives a row whose `id` is the newer record while its `session_id` or `turn_id` is the older one's, so the source shown disagrees with the record looked up by `id`.
+   - **5b. Cross-encoder rerank** (`rerank_enabled`, default `true`) — with 2 or more results, rerank the first `rerank_candidates` (default `20`) rows; the rest follow unchanged.
+     - **Model**: `hotchpotch/japanese-reranker-xsmall-v2` (about 150 MB; `sentence_transformers.CrossEncoder(name, max_length=512, device="cpu")`, the name from `rerank_model`). It runs on the CPU and needs no extra pip package. Only the resident server loads it: at start, after the embedding model, on a background thread (the Hugging Face cache first, a download otherwise). When it cannot load, print one line to `stderr` and do not try again for 60 seconds (the same rule as the embedding model, §3.9). A hook search (`no_model_wait`) does not wait: while the model is not loaded it skips the rerank. An MCP tool search waits up to 20 seconds, as for the embedding model. Scoring is `predict(pairs, batch_size=16)`.
+     - **Score**: for each row, give the model the pair of the query and the row's `content` without its role prefix (`[user] `, `[claude 2/5] `, `[note] ` and so on; a parent document gives its full text, and the model reads its first 512 tokens). The query is used whole up to `rerank_query_chars` (default `300`) characters; a longer one is its first half and its last half joined by ` … ` (`rerank_query_text`). Order by `rerank_alpha × model score + (1 − rerank_alpha) × filter_score ÷ the highest filter_score among the reranked rows` (`rerank_alpha` default `0.6`), largest first; ties: newer `(timestamp_epoch, id)` first.
+     - **Unchanged**: `score` and `filter_score` of a row are not rewritten. The model score goes into the row's internal value `rerank_score` (not in the output).
+     - **Versions**: when the rerank changed the order and `version_order_enabled` is `true`, run the version ordering of step 4 again (newest versions back on top).
+     - **On failure**: when the model cannot load, is still loading, or scoring raises (`stderr` `Warning: rerank skipped (...)`), keep the order. The rows then have no `rerank_score`.
+     - Then truncate the normal rows to `limit`.
+     - Why: embedding and keyword scores tend to lift records that are only worded like the question. A cross-encoder reads the question and the record together, so the record that answers comes up. In the author's environment (Pro, 24,413 records, 138 labeled questions) the share of questions with the right record in the top 3 rose from 0.703 to 0.790. Cost: a search takes longer (tens to hundreds of milliseconds for 20 candidates in the author's environment).
+   - **5c. A fact question that no stored record answers** (when `evidence_gate_enabled` and `rerank_enabled` are `true`) — when the fact asked for is not stored, do not present records that are only on a nearby topic as normal rows (the rows to answer from).
+     - **A question that asks for a fact** (`is_fact_question(query)`): the query, stripped, is 1–120 characters and contains one of: `いつ` (not `いつか`, `いつでも`, `いつも`, `いつまでも`), `誰` or `だれ` (not followed by `か`, `でも`, `も`), `どこ` (not `どこか`, `どこでも`, `どこにも`, `どこも`), `どちら`, `どっち`, `いくら` (not `いくらでも`, `いくらか`), `何` followed by a counter (日・時・曜・番・人・円・回・年・月・件・個・名・分・歳・色・語・階・台・枚・本・社) or a particle (の・を・に・で (not `でも`)・が・は), `なに` (not `なにか`, `なにも`, `なにより`), `なん` followed by a counter (日・時・曜・番・人・円・回・年・月・件・個・名・分・歳), `どの` (not after `な` (`などの`), not `どのよう`), `どれ` followed by `が`, `を`, `に`, `で`, `は`, `です`, `くらい`, `ぐらい`, `?`, `？` or the end of the text, a `は` at the end of the text (optionally followed by `?` or `？`), or the English `who`, `when`, `where`, `which`, `what`, `how much`, `how many`, `how long`, `how old` (on word boundaries, case-insensitive). Keep the regular expression in one place, `FACT_QUESTION_RE`.
+     - **Judgement**: for a fact question, when even the highest `rerank_score` among the normal rows after the truncation to `limit` is below the floor (`evidence_floor(query, cfg)`), there is no evidence. The floor is `evidence_min_rerank` (default `0.1`) when the query has a kana or kanji character (U+3040–30FF, U+31F0–31FF, U+3400–4DBF, U+4E00–9FFF, U+F900–FAFF, U+FF66–FF9F), otherwise `evidence_min_rerank_latin` (default `0.02`). When there is one row and the rerank did not run, score that row here as in step 5b. No judgement when 2 or more rows have no `rerank_score` (the rerank did not run or failed), when the model is missing or still loading, or when scoring raises (`stderr` `Warning: evidence check skipped (...)`).
+     - **With no evidence**: make the first `min(min_results, limit)` normal rows weak matches (`_weak`) with the no-evidence mark (`_no_evidence`) and drop the other normal rows; no record is deleted. The fill of step 6 counts those rows first. The output prints `NO_EVIDENCE_NOTE` after `_No memories found._` (see "Output format" below).
+     - **Unchanged**: when the query is not a fact question, when any row reaches the floor, or when the rerank is not used, step 5b stands as it is.
+     - Why: the rerank model was trained on question–answer pairs, so for conversational messages (requests, impressions) it scores even the right record low; cutting every query by the score drops the right answers of conversational questions from the top. For fact questions, the rows of a question without an answer score low and an answering row scores high. For a question with neither kana nor kanji (English), the model scores even the right record lower, so the floor is separate. In the author's environment (Pro, 24 questions asking for facts that were not stored), the questions that got rows to answer from fell from 24 to 3, and the share of questions with the right record in the top 3 did not change.
+6. **Minimum-results fill with weak matches** — when fewer than `min(min_results, limit)` results remain after step 5c (counting the rows step 5c made weak) (`limit` is the `search_memory` argument, or `search_result_limit`), add the shortfall from the candidates that **this search fetched but steps 2, 3 or 5 dropped**:
    - Weak candidates are: vector candidates dropped by `vector_min_cos` in step 2, **with their actual `cos_sim`** (not the `0.0` they get as BM25-only rows), and results dropped by `min_score` (step 3) or the relative cut (step 5). A row dropped in step 2 that also hit BM25 is one candidate with its actual `cos_sim` and its `keyword_relevance`. Their `filter_score` and `score` use the §3.6 formula with the same parent-document resolution (§3.11) and lexical rerank as normal rows. Candidates whose `filter_score` is below `1e-6` (no similarity and no keyword signal; the cosine distance of float32 vectors leaves about `1e-7` for orthogonal vectors, so do not compare with exactly `0`) are never added. The `since` / `until` window applies as for normal rows (weak candidates come from the same pre-filtered queries).
    - Take them in **descending `filter_score` plus the related-term bonus below** (a candidate without a bonus uses `filter_score` alone; ties: newer `(timestamp_epoch, id)` first). `score` is the `score=` shown, but it does not decide the order of weak matches. The bonus only orders the candidates: it is not added to `filter_score` or `score`, and the `1e-6` floor is checked on `filter_score` without it.
-   - **Related-term bonus** (`weak_related_bonus`, default `0.025`; `0` disables it): among the first 3 of the results after step 5, take the rows that have a `turn_id`, only the first row per `turn_id` (the seed rows). With fewer than 2 seed exchanges there is no bonus. Contents and the question become sets of terms by these rules (`related_terms`): drop one leading role prefix (`[user] `, `[claude 1/2] `, ...), replace `[code omitted]` with a space and `casefold()`; in each `\w+` run, CJK runs (`[぀-ヿ㐀-鿿豈-﫿가-힯]`) become overlapping 2-character terms (a single CJK character is one term) and the other parts of 2 or more characters are one term each; terms of hiragana (and `ー`) only are dropped. A term that occurs in 2 or more seed exchanges and is not a term of the question is a **related term**. Over the N rows made of the results after step 5 and the weak candidates that can be added (`filter_score` at least `1e-6`, not already a result; duplicates by the resolved `id` counted once), find the related terms each row holds; with df the number of rows holding a term, only terms with df ≤ N / 4 get IDF = log(1 + (N − df + 0.5) / (df + 0.5)). The bonus of a weak candidate is `weak_related_bonus` × the sum of the 2 highest IDFs of the related terms it holds. Only rows this search already fetched are used: no extra SQL, no model call. The earlier results and their order do not change. Why: when a fact was told over several exchanges (multi-session conversations), the exchange with the answer often lacks the question's words and falls below the floors; rare words that distinct top exchanges share point to the other exchanges of the same story.
-   - **One row per parent document**, counted together with the rows already in the results: a weak candidate that resolves to a parent document already in the results (or already added as a weak row), or to the same standalone `id`, is skipped and the next candidate is tried.
+   - **Related-term bonus** (`weak_related_bonus`, default `0.025`; `0` disables it): among the first 3 of the results after step 5c (including the rows step 5c made weak), take the rows that have a `turn_id`, only the first row per `turn_id` (the seed rows). With fewer than 2 seed exchanges there is no bonus. Contents and the question become sets of terms by these rules (`related_terms`): drop one leading role prefix (`[user] `, `[claude 1/2] `, ...), replace `[code omitted]` with a space and `casefold()`; in each `\w+` run, CJK runs (`[぀-ヿ㐀-鿿豈-﫿가-힯]`) become overlapping 2-character terms (a single CJK character is one term) and the other parts of 2 or more characters are one term each; terms of hiragana (and `ー`) only are dropped. A term that occurs in 2 or more seed exchanges and is not a term of the question is a **related term**. Over the N rows made of the results after step 5c (including the rows step 5c made weak) and the weak candidates that can be added (`filter_score` at least `1e-6`, not already a result; duplicates by the resolved `id` counted once), find the related terms each row holds; with df the number of rows holding a term, only terms with df ≤ N / 4 get IDF = log(1 + (N − df + 0.5) / (df + 0.5)). The bonus of a weak candidate is `weak_related_bonus` × the sum of the 2 highest IDFs of the related terms it holds. Only rows this search already fetched are used: no extra SQL, no model call. The earlier results and their order do not change. Why: when a fact was told over several exchanges (multi-session conversations), the exchange with the answer often lacks the question's words and falls below the floors; rare words that distinct top exchanges share point to the other exchanges of the same story.
+   - **One row per parent document**, counted together with the rows already in the results: a weak candidate that resolves to a parent document already in the results (or already added as a weak row), or to the same standalone `id`, or whose content is exactly that of a row already shown (including the rows step 5c made weak and the weak rows already added), is skipped and the next candidate is tried (the idea of step 5a).
    - Stop when the total reaches `min(min_results, limit)` or the candidates run out. Mark every added row `_weak`. Weak rows always come after every normal row.
    - A search writes nothing to any row, normal or weak, and changes no row's TTL (§3.3 / §3.4 / §3.6).
    - `min_results: 0` disables this step. **An empty or whitespace-only query skips it** (no weak rows): the vector search still returns rows for an empty query (it embeds the empty string), and filling a list for a query with no content would only add noise.
-   - Weak rows take no part in steps 4 and 5 (they are not moved by version ordering and do not count toward the relative cut's top score).
-7. Truncate the normal rows to `limit`. **Nothing is written**: no `access_count` increment (§3.6), no `EXPIRE`, no guard write (a search changes no TTL, §3.3).
+   - Weak rows take no part in steps 4, 5, 5a and 5b (they are not moved by version ordering or the rerank and do not count toward the relative cut's top score).
+7. **Nothing is written** (the normal rows were truncated to `limit` after step 5b): no `access_count` increment (§3.6), no `EXPIRE`, no guard write (a search changes no TTL, §3.3).
 
 > **⚠️ Why `filter_score`**: the final score already contains `time_decay` (3-day half-life) and `b_session` (0.6 for another session). Judged on the final score, with equal relevance, a record about 2.2 days older than the top hit (0.5^(2.2/3) ≈ 0.6) and every record from another session would fall under the cut — and because the default `session_id` is a new UUID per server process, every record saved before the MCP server last restarted counts as another session. Example: with a fresh current-session record at cos 0.86 (score 0.602, cut 0.361), a 3-day-old same-session record at cos 0.95 (0.332) and 1-day-old other-session records at cos 0.99 (0.330) and 0.95 (0.317) would all be dropped. Lite is a 7-day working memory; one recent hit would hide everything older than two days.
 
@@ -1017,6 +1034,7 @@ _If several versions of the same content appear, the one with the newest `saved`
 - `turn=` is omitted when the row has no `turn_id`; `[doc×N]` only for parent documents.
 - **Weak matches**: rows marked `_weak` are printed after every normal row, under `#### Possibly related (weak matches — may be unrelated)`, in the same `### …` form. The heading is printed only when there is at least one weak row.
 - **No normal rows but weak rows**: print `_No memories found._` (the text of an empty result), then the weak-matches heading and rows. The version sentence is not printed in this case. With neither normal nor weak rows, the output stays `_No memories found._`.
+- **No evidence (step 5c)**: when a weak row carries the `_no_evidence` mark, print `NO_EVIDENCE_NOTE` (`_(No stored record answers this question; the rows below are only related. Do not take a date, number or decision from them as the answer.)_`) as the paragraph after `_No memories found._`, then the weak-matches heading and rows. Shrinking to the context size limit (§3.17) keeps this line.
 - The same rendering is used inside the hook's `# Recalled Memory Context` block (§3.17, §12). Lite has **no** separate Q-A exchanges block (Free's `## Previous matching Q-A exchanges`): a hit is a record or a whole parent document, and the conversation around it is read with `recall_thread` / `--recall-thread`.
 
 ### 3.15 Resident Server
@@ -1959,6 +1977,14 @@ Complete schema (missing fields auto-filled with defaults below):
   "lexical_rerank_enabled":   true,
   "rerank_weight":            0.3,
   "rerank_phrase_weight":     0.2,
+  "rerank_enabled":           true,
+  "rerank_model":             "hotchpotch/japanese-reranker-xsmall-v2",
+  "rerank_alpha":             0.6,
+  "rerank_query_chars":       300,
+  "rerank_candidates":        20,
+  "evidence_gate_enabled":    true,
+  "evidence_min_rerank":      0.1,
+  "evidence_min_rerank_latin": 0.02,
   "b_session_match":          1.0,
   "b_session_mismatch":       0.6,
   "skip_code_blocks":         false,
@@ -1970,7 +1996,7 @@ Complete schema (missing fields auto-filled with defaults below):
 }
 ```
 
-An existing `config.json` from a 1.x version lacks the last three keys; it gets them filled in with their defaults on the next start (the "missing fields" rule below).
+An existing `config.json` from a 1.x version lacks the last three keys, and one from 2.1.0 or earlier lacks the 8 keys from `rerank_enabled` to `evidence_min_rerank_latin`; both get them filled in with their defaults on the next start (the "missing fields" rule below).
 
 - `redis_url` — connection URL. `N3MC_REDIS_URL` env var overrides this field.
 - `ttl_seconds` — TTL applied to every new memory and its sha-guard (default 7 d). Lowering it is fine; raising it far beyond a week defeats the purpose of the Lite.
@@ -1984,6 +2010,8 @@ An existing `config.json` from a 1.x version lacks the last three keys; it gets 
 - `chunk_threshold` / `chunk_overlap` — sliding-window size and overlap (defaults 400 / 100 chars). Bodies longer than the threshold trigger the parent-document + chunks path (see [§3.11](#311-verbatim-recall-parent-document--chunks-pattern)).
 - `access_count_enabled`, `access_count_weight`, `access_count_max_boost`, `ttl_refresh_top_k` and `ttl_refresh_on_search` are not settings: a search writes nothing to a record ([§3.6](#36-ranking-formula)). A value left in an existing `config.json` is ignored, without a `config_type` notice (no need to delete it).
 - `lexical_rerank_enabled` / `rerank_weight` / `rerank_phrase_weight` — lightweight post-fusion lexical reranker (see [§3.6](#36-ranking-formula)). Setting `enabled` to `false` passes the fused score through unchanged.
+- `rerank_enabled` / `rerank_model` / `rerank_alpha` / `rerank_query_chars` / `rerank_candidates` — the CPU cross-encoder rerank of the top results ([§3.14](#314-search-result-shaping) step 5b). `false` turns the rerank off and the model is not loaded. It is separate from the lexical reranker (`lexical_rerank_enabled`); both run.
+- `evidence_gate_enabled` / `evidence_min_rerank` / `evidence_min_rerank_latin` — no normal rows for a fact question that no stored record answers ([§3.14](#314-search-result-shaping) step 5c). The floor is `evidence_min_rerank` for a query with kana or kanji and `evidence_min_rerank_latin` for one with neither. Both were measured with `hotchpotch/japanese-reranker-xsmall-v2`; measure them again when `rerank_model` changes. Inactive when `rerank_enabled` is `false`.
 - `b_session_match` / `b_session_mismatch` — the `b_session` factor in the ranking formula (see [§3.6](#36-ranking-formula)). For each row, the search compares the request's `effective_session` (per-call argument → `N3MC_SESSION_ID` env var → per-process startup UUID) against the row's stored `session_id`: matches multiply the score by `b_session_match` (default `1.0`), mismatches by `b_session_mismatch` (default `0.6`). Set both to `1.0` to disable the bias entirely (all rows symmetric).
 - `skip_code_blocks` — when `true`, `save_memory` rejects any content containing a triple-backtick fence (```` ``` ````) and returns `{"status": "skipped_code", "saved": false}`. Default `false` (inherit the FastAPI-era N3MemoryCore behavior where users who did not want code in memory could opt out). Heuristic only — the fence marker is the signal; mixed prose+code is rejected wholesale. With `false`, the body is saved with its code blocks replaced by `[code omitted]` (§3.13). The LLM is instructed (§5) to avoid retrying the same payload on `skipped_code` and to save a prose description instead.
 - `server_port` — the port of the resident server (default `18524`, §3.15). Free uses 18520, Pro 18521, the PostgreSQL edition 18522 and the Ollama edition 18523; keep a port of its own for each N3MC product on one PC (§14).
@@ -2012,9 +2040,11 @@ An existing `config.json` from a 1.x version lacks the last three keys; it gets 
 | `chunk_threshold` | integer | ≥ 50 |
 | `chunk_overlap` | integer | ≥ 0 and < `chunk_threshold` (the value in effect after checking `chunk_threshold`). When the configured value — or the default 100, if the key is absent or rejected — is not below `chunk_threshold`, use `chunk_threshold // 4` (lowering only `chunk_threshold` to 100 or less must not break saving). Only keys the user wrote are checked and reported: when `chunk_overlap` is missing, the value in effect is what fills it in the file (`chunk_threshold // 4` in that case), so the next start does not report a `chunk_overlap` the user never wrote |
 | `version_min_chars`, `min_results` | integer | ≥ 0 |
+| `rerank_query_chars` | integer | 20–2000 |
+| `rerank_candidates` | integer | 2–100 |
 | `half_life_days` | number | > 0 |
 | `bm25_min_threshold`, `rerank_weight`, `rerank_phrase_weight` | number | ≥ 0 |
-| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus` | number | 0–1 |
+| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus`, `rerank_alpha`, `evidence_min_rerank`, `evidence_min_rerank_latin` | number | 0–1 |
 | `server_port` | integer | 1–65535 |
 | `context_max_chars` | integer | 2000–10000 |
 | `bind_host` | string | any (a value other than `127.0.0.1` prints a warning, §3.15) |
@@ -2302,6 +2332,7 @@ Tests auto-skip (not fail) if `N3MC_REDIS_TEST_URL` is unset or Redis Stack is n
 - sets `HOME` and `USERPROFILE` to a temporary folder, so `--init`, the plugin's permission script and the `~/.claude.json` check read and write temporary files; **the real `~/.claude/settings.json` is never read or written**;
 - replaces `_request_shutdown` and the HTTP senders (`_post`, `_get`) with fakes unless the test starts its own server on its own port (the HTTP layer tests use FastAPI's `TestClient` with `Host: 127.0.0.1:<port>`);
 - stops every server a test started (by `/shutdown` to its own port) before the test ends.
+- **never loads the rerank model**: in tests with the stand-in embeddings, replace `processor.get_reranker` with a fake that returns `None` and `processor.start_rerank_background_load` with one that does nothing (steps 5b and 5c of §3.14 do not run). Only the tests of the rerank pass their own fake model (`predict(pairs, batch_size=16)` returning a score chosen per text). No test fetches the ~150 MB model.
 
 Use `monkeypatch.setattr` / `monkeypatch.setenv` and let pytest restore them at the end of the test. **Never call `monkeypatch.undo()`** inside a test: it restores the real paths in the middle of the test, and later writes go to the real data folder.
 
@@ -2325,7 +2356,8 @@ n3mcmcp-lite/
     ├── test_cli.py          # Layer 7: CLI commands
     ├── test_mcp_client.py   # Layer 8: MCP thin client
     ├── test_context_limit.py # Layer 9: context size limit
-    └── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
+    ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
+    └── test_rerank.py       # Layer 11: cross-encoder rerank, no-evidence judgement, identical content (fake model)
 ```
 
 **Layer 3**: the tool handlers are in `tools.py` (called as `/tools/<name>` handlers inside the resident server); the tests assert their texts.
@@ -2516,6 +2548,20 @@ Temporary `HOME` only.
 | `TestPluginRegistersMcp` | `plugin.json` has the `mcpServers` entry of §8 (`uvx` pinned to the package version); `hooks.json` has `SessionStart` only; the marketplace lists the one plugin; `--init` never adds or removes an MCP server in `~/.claude.json` or `.mcp.json`; an `n3mc-workingmemory` entry there is reported as kept |
 | `TestSeparateNames` | Default port 18524, data folder `~/.n3mc-workingmemory`, rules file `n3mc-lite-behavior.md`, PID file `n3mc-lite.pid`, commands `n3mc-lite*` — none equal to Free's (`18520`, `~/.n3mc`, `n3mc-behavior.md`, `n3mc*`) or Pro's (`18521`) |
 | `TestRulesFile` | The rules file is written from the template with the `python -m n3mc_mcp.cli` form, or the `uvx` form with `--uvx`; a file equal to the other form's template is replaced (with backup); a hand-edited file is not replaced and gives `rules_md_edited:<hash>`; the first line is `<!-- n3mc-lite-behavior v1 -->` |
+
+### Layer 11: `tests/test_rerank.py` (no model needed)
+
+A fake rerank model (`predict` returns a score chosen per text). Only `TestSearch` uses the test Redis.
+
+| Test class | What it checks |
+|---|---|
+| `TestHelpers` | A long query is its first and last halves joined by ` … `. The role prefixes (`[user] `, `[claude 2/5] `, `[note] `) are removed. Fact questions (`いつ`, `誰`, `どこ`, `いくら`, `何日`, `どれ`, a closing `は`, English `when` / `how much`) are recognized; indefinite words (`いつか`, `誰でも`, `どこか`, `何か`), requests, an empty query and a query over 120 characters are not fact questions. The floor is 0.1 with kana or kanji, 0.02 without |
+| `TestConfig` | Defaults (`rerank_enabled` true, `evidence_gate_enabled` true, `rerank_alpha` 0.6, `rerank_query_chars` 300, `rerank_candidates` 20, `evidence_min_rerank` 0.1, `evidence_min_rerank_latin` 0.02). A value out of range or of the wrong type uses the default and its key appears in the `config_type` notice |
+| `TestCrossRerank` | The row the model scores higher comes first. The model gets the text without the role prefix. `score` and `filter_score` do not change; `rerank_score` holds the model score. `rerank_alpha` 0 keeps the order. Only the first `rerank_candidates` rows are reordered. Without a model, and when scoring raises, the rows come back as they were (stderr `rerank skipped` for the exception) without `rerank_score`. `rerank_enabled: false` never calls the model. The hook search's `no_model_wait` is passed on when the model is fetched |
+| `TestNoEvidence` | A fact question whose rows all score below the floor has no evidence; one row at the floor or above is enough. An English question uses 0.02. No judgement for a question that is not a fact question. A single row is scored there. No judgement without a model, or with `evidence_gate_enabled: false` or `rerank_enabled: false` |
+| `TestCollapse` | Rows with the same content leave one row at the highest position. The ranking values (`score`, `filter_score`, `_version_group`) are those of that position; `id`, `session_id`, `agent_name` and `turn_id` are the newest record's. A ranking value the row at that position lacks is not carried |
+| `TestRender` | Weak rows marked as no evidence print `NO_EVIDENCE_NOTE` after `_No memories found._`, without the version sentence; plain weak rows do not print it |
+| `TestSearch` (*Redis*) | Through `Database.search`: the model score lifts the answering row to the top. A fact question without an answer leaves no normal rows, and its weak rows carry the no-evidence mark. A fact question with an answer and a request keep their normal rows. The same message saved in two exchanges appears once, with the newest record's `id` |
 
 ### Safe import path: `test_safe_path.py` (no model needed)
 
@@ -3031,9 +3077,9 @@ Lite can be installed on the same PC as N3MC-Free, N3MC-Pro and the MCP Pro / Po
 
 ## Appendix A: Optional Extensions (not shipped)
 
-The Lite build intentionally stops at the hybrid + time-decay ranker described in §3.6. The following extensions are **not part of the shipped spec** — they are sketched here so a future AI or contributor has a clean starting map when the user decides to try them. None of them are required for the Lite build to behave correctly; each is a precision-vs-latency trade.
+The Lite build intentionally stops at the hybrid + time-decay ranker described in §3.6 and the small cross-encoder of §3.14 step 5b (CPU, about 150 MB). The following extensions are **not part of the shipped spec** — they are sketched here so a future AI or contributor has a clean starting map when the user decides to try them. None of them are required for the Lite build to behave correctly; each is a precision-vs-latency trade.
 
-- **Cross-encoder reranker** — after `hybrid_search` returns the top-N candidates, rerank them with a small cross-encoder (e.g. `cross-encoder/ms-marco-MiniLM-L-12-v2`, ~130 MB, or `BAAI/bge-reranker-base`, ~278 MB). Expect **+100–300 ms CPU latency** per `search_memory` call on a modern laptop (top-50 rerank), in exchange for roughly **+1 precision point** on paraphrase-heavy queries. Drop-in point: between the fused-score sort and the `min_score` filter in `processor.hybrid_search`. Keep the existing score as a fallback when the reranker is disabled. Note that the shipping build already enables a lightweight lexical reranker by default (`lexical_rerank_enabled`, see [§6](#6-configuration)); a cross-encoder would be a stronger upgrade slotting into the same hook.
+- **A larger cross-encoder or LLM re-ranking** — a model larger than the one of step 5b (`hotchpotch/japanese-reranker-xsmall-v2`), e.g. `BAAI/bge-reranker-base` (~278 MB) or `hotchpotch/japanese-reranker-small-v2`, or an LLM that reads the candidates again. Precision may rise, but each search takes much more CPU time. In the author's environment `hotchpotch/japanese-reranker-small-v2` was about twice as slow as xsmall, with a lower top-3 score. Changing `rerank_model` is enough to try one, but measure `evidence_min_rerank` and `evidence_min_rerank_latin` (step 5c) again for each model.
 - **HyDE (Hypothetical Document Embeddings)** — before embedding the user's query, ask a small LLM to synthesize a hypothetical *answer* to the query, then embed that answer instead of (or in addition to) the raw query. Helps when queries are short/vague and memories are long/specific. Needs an LLM hop per search, so it is a poor fit for the Lite build's "no external API calls" promise unless a local model is already available.
 - **Japanese morphological analysis** — the shipping build already supplements RediSearch's default tokenizer with CJK bigram expansion (see [§3.7](#37-text-tokenization--punctuation-handling)), which covers the basic case. For further precision, pre-tokenize the body at save time with a morphological analyzer — candidates: `fugashi` + `unidic-lite` (MeCab-based, ~50 MB), `SudachiPy` + `sudachidict-core` (~70 MB, multi-granularity A/B/C modes), or pure-Python `Janome` when binary dependencies are a problem — store the space-joined surface forms in a parallel `text_tokens` TEXT field and point BM25 search at that field. Vector search is unaffected (e5 handles Japanese natively) and the raw body stays untouched for display. Expected cost: +5–20 ms per `save_memory` call; the delta versus bigram expansion shows up most on compound words and inflected forms.
 
@@ -3184,25 +3230,36 @@ Once the Evidence Report is green, proceed to Phase 4 (quality review).
 > - The resident server replaces itself when the code changes (`code_version`), so the review sees the server as a user will.
 > - In the new session, memory searches may return notes saved during the implementation; that is expected. Base the review on the code, this specification and the results of commands actually run.
 
-Switch the model to **Opus** and paste:
+Switch the model to **Opus** and paste ① below.
 
+①
 ```
 Please review n3mcmcp-lite and fix anything that needs fixing.
 
 On a scale of 1–10, what score does n3mcmcp-lite earn as (a) a memory
 device (hooks for Claude Code, MCP for other apps) and (b) a RAG system? Split the evaluation:
 memory device (save / 7-day TTL / dedup / parent-document verbatim
-contract) vs. RAG (hybrid search / CJK bigram / lightweight reranker /
+contract) vs. RAG (hybrid search / CJK bigram / lightweight reranker / cross-encoder /
 time decay / auto importance). Generate a scorecard.
+```
+
+When ① is done, paste ② in the same session.
+
+②
+```
+In N3MemoryCore, reduce the cases where, when the fact asked about is not stored, records that are only related are presented as the basis for the answer.
+CPU only. Keep the existing CLI and hooks compatible, and keep the rate at which the right record is in the top 3.
+The method is up to you. Show the number of wrongly presented answers, the top-3 results and the search time before and after the change.
 ```
 
 Opus will actually run the CLI commands (and the MCP thin client in a test folder) and produce a two-axis scorecard: **memory device** (persistence, TTL, dedup, parent doc) vs. **RAG** (retrieval precision, ranking, noise resistance).
 
-> **Note**: the MCP Lite build ships a lightweight reranker and CJK bigram expansion by default, so the RAG ceiling sits slightly higher than in the Free build. Even so, the following are not implemented, and **the RAG score is unlikely to exceed 8:**
+> **Note**: The memory device side should score well. The RAG side keeps improving, but the following are not yet implemented. **Whatever the RAG score, ask for improvements:**
 > - Morphological analysis (MeCab / SudachiPy, etc.) for stricter word boundaries (see Appendix A)
-> - A full cross-encoder reranker (see Appendix A)
 > - Language-specialized embedding models (e.g. `multilingual-e5-large`)
 > - Query-expansion techniques such as HyDE (see Appendix A)
+>
+> Re-ordering of search results is limited to the lightweight lexical reranker (§3.6) and a small cross-encoder that runs on the CPU (§3.14 step 5b); no larger model or LLM re-ranking is included (see Appendix A).
 >
 > Soft grading robs you of improvement opportunities — grade strictly. **Regardless of the score, have Opus explicitly list what is missing and discuss concrete fixes with it.**
 

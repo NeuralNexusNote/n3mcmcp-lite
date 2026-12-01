@@ -19,8 +19,29 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   search only (no extra SQL, no model call). The normal results and their
   order do not change. This helps a fact told over several exchanges
   (multi-session conversations such as LoCoMo).
+- **Cross-encoder rerank on the CPU** (spec §3.14 step 5b). After the relative
+  cut, the first `rerank_candidates` (20) rows are reordered by
+  `rerank_alpha` (0.6) × the score of `hotchpotch/japanese-reranker-xsmall-v2`
+  (about 150 MB, `sentence-transformers` `CrossEncoder`, no new dependency)
+  + the rest × `filter_score` ÷ the top `filter_score`. `score` and
+  `filter_score` are not rewritten. The resident server loads the model in the
+  background after the embedding model; a hook search does not wait for it,
+  and a missing model or a failed scoring keeps the order. New settings
+  `rerank_enabled`, `rerank_model`, `rerank_alpha`, `rerank_query_chars`,
+  `rerank_candidates`.
+- **No answer rows for a fact question that no record answers** (step 5c).
+  For a short question that asks for a fact (いつ・誰・どこ・いくら・何日 …,
+  who / when / where / how much …), when no row reaches the rerank-score floor
+  (`evidence_min_rerank` 0.1 with kana or kanji, `evidence_min_rerank_latin`
+  0.02 without), the rows become weak matches and the output adds a line that
+  no stored record answers the question. New setting `evidence_gate_enabled`.
+- **Identical content once** (step 5a). Rows with exactly the same content
+  (the same message saved in several exchanges) are shown once, at the highest
+  position, with the values of the newest record.
 
 ### Docs
+- The Phase 4 quality review has a second prompt (②): reduce the cases where
+  records that are only related are presented as the basis for an answer.
 - The steps for a Python that the AI client cannot see yet also say to close every
   AI client and to quit Claude from the "^" at the right end of the taskbar.
 

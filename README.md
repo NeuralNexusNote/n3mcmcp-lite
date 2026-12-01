@@ -402,6 +402,7 @@ What does go over the network:
 - **Installing** — `pip` and `uvx` download the package and its dependencies from PyPI; the Claude Code marketplace path fetches the plugin from the `NeuralNexusNote/n3mcmcp-lite` GitHub repository.
 - **The Redis Stack image** — The first `docker run` downloads `redis/redis-stack-server` from Docker Hub.
 - **The embedding model download** — On the first start, `intfloat/multilingual-e5-base` (about 1.1 GB) is downloaded from Hugging Face.
+- **The rerank model download** — On the first start, `hotchpotch/japanese-reranker-xsmall-v2` (about 150 MB) is downloaded from Hugging Face. It runs on the CPU. When it cannot be fetched, search runs without the rerank. Set `rerank_enabled` to `false` in `config.json` and it is not fetched.
 - **A Redis on another machine** — If you point `redis_url` / `N3MC_REDIS_URL` at another machine, every memory you save and every search goes over the network to that machine.
 - **What the AI reads** — The `# Recalled Memory Context` block and the results of `search_memory` become part of the conversation, so they are sent, together with your message, to the AI service behind your application (Anthropic, for Claude). N3MC does not upload your Redis contents anywhere.
 
@@ -553,7 +554,7 @@ port (18524), its own hook commands (`n3mc-lite-hook`,
 | **Saving in Claude Code** | Up to the model | **Every message and reply, by hooks** |
 | **Client surface** | The vendor's product only | **Claude Code (hooks) and any MCP client** |
 | **Verbatim recall** | Opaque (may be summarized) | **Parent-document contract — the full text returned as saved (code blocks as `[code omitted]`)** |
-| **Search internals** | Black box | **Hybrid BM25 + e5 vectors + CJK bigram + time decay + lightweight reranker, all parameters visible and tunable** |
+| **Search internals** | Black box | **Hybrid BM25 + e5 vectors + CJK bigram + time decay + lightweight reranker + small CPU cross-encoder, all parameters visible and tunable** |
 | **Inspect / control** | UI only | **List, recall, delete and bulk-delete by `session_id` on raw records** |
 | **Persistence** | Tied to the vendor's service | **Redis with a 7-day TTL** — short-lived by design, but you own the container |
 

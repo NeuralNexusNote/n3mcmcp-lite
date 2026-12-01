@@ -388,6 +388,7 @@ N3MC Lite は、利用者が動かす Redis Stack に記憶を置きます。
 - **インストール** — `pip` と `uvx` は、PyPI からパッケージと依存を取ってきます。Claude Code のマーケットプレイスは、GitHub の `NeuralNexusNote/n3mcmcp-lite` からプラグインを取ってきます。
 - **Redis Stack のイメージ** — 最初の `docker run` で、Docker Hub から `redis/redis-stack-server` を取ってきます。
 - **埋め込みモデル** — 最初の起動で、Hugging Face から `intfloat/multilingual-e5-base`（約 1.1 GB）を取ってきます。
+- **並べ直しのモデル** — 最初の起動で、Hugging Face から `hotchpotch/japanese-reranker-xsmall-v2`（約 150 MB）を取ってきます。CPU だけで動きます。取れないときは、並べ直しなしで検索します。`config.json` の `rerank_enabled` を `false` にすると、取りに行きません。
 - **ほかのマシンの Redis** — `redis_url` / `N3MC_REDIS_URL` をほかのマシンにすると、保存と検索はすべてネットワークを通ります。
 - **AI が読むもの** — `# Recalled Memory Context` の塊と `search_memory` の結果は、会話の一部になります。だから、メッセージと一緒に、アプリの裏にある AI のサービス（Claude なら Anthropic）に送られます。N3MC が Redis の中身をどこかに上げることはありません。
 
@@ -500,7 +501,7 @@ Lite には、専用のデータフォルダ（`~/.n3mc-workingmemory`）、デ�
 | **Claude Code での保存** | モデル次第 | **フックが、すべてのメッセージと応答を保存** |
 | **使えるクライアント** | そのベンダーの製品だけ | **Claude Code（フック）と、あらゆる MCP クライアント** |
 | **原文の取り出し** | 見えない（要約されることも） | **親文書の約束。保存したとおりの全文を返す（コードブロックは `[code omitted]`）** |
-| **検索の中身** | ブラックボックス | **BM25 + e5 ベクトル + CJK バイグラム + 時間減衰 + 軽い並べ替え。値はすべて見えて、変えられる** |
+| **検索の中身** | ブラックボックス | **BM25 + e5 ベクトル + CJK バイグラム + 時間減衰 + 軽い並べ替え + CPU の小さなクロスエンコーダー。値はすべて見えて、変えられる** |
 | **確認と操作** | 画面からだけ | **一覧・取り出し・削除・`session_id` でのまとめての削除を、生のレコードに対して行える** |
 | **残る期間** | ベンダーのサービス次第 | **7 日の TTL の Redis。短命が設計だが、コンテナは自分のもの** |
 

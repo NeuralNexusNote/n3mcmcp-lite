@@ -764,6 +764,90 @@ class Database:
                 out[p] = r
         return out
 
+    # The ranking values of a row: they stay with the position when rows are merged or moved.
+    _RANK_KEYS = ("score", "filter_score", "_base", "_cos", "_bm25", "_version_group", "rerank_score")
+
+    def _collapse_identical(self, rows):
+        """§3.14 step 6: one row per identical content, at the highest position. The ranking values stay
+        with that position; every other value comes from the newest record (timestamp_epoch, then id)."""
+        by_content = {}
+        for r in rows:
+            by_content.setdefault(r.get("content", ""), []).append(r)
+        out, done = [], set()
+        for r in rows:
+            c = r.get("content", "")
+            if c in done:
+                continue
+            done.add(c)
+            group = by_content[c]
+            if len(group) == 1:
+                out.append(r)
+                continue
+            merged = dict(max(group, key=self._newest_key))
+            for k in self._RANK_KEYS:
+                if k in r:
+                    merged[k] = r[k]
+                else:
+                    merged.pop(k, None)
+            out.append(merged)
+        return out
+
+    def _cross_rerank(self, rows, query, no_model_wait):
+        """§3.14 step 7: reorder the first rerank_candidates rows by rerank_alpha × model score +
+        (1 − rerank_alpha) × filter_score ÷ the top filter_score among them. score and filter_score stay;
+        the model's score goes into rerank_score. Any failure keeps the rows as they were."""
+        cfg = self.cfg
+        if not cfg.get("rerank_enabled", True) or len(rows) < 2:
+            return rows
+        n = max(2, int(cfg.get("rerank_candidates", 20)))
+        head, rest = rows[:n], rows[n:]
+        processor.set_rerank_model(cfg.get("rerank_model"))
+        model = processor.get_reranker(no_wait=no_model_wait)
+        if model is None:
+            return rows
+        try:
+            alpha = float(cfg.get("rerank_alpha", 0.6))
+            q = processor.rerank_query_text(query, int(cfg.get("rerank_query_chars", 300)))
+            ce = processor.rerank_scores(model, q, [processor.rerank_text(r.get("content", "")) for r in head])
+        except Exception as e:  # noqa: BLE001
+            print(f"[n3mc-lite] Warning: rerank skipped ({type(e).__name__}: {e})", file=sys.stderr)
+            return rows
+        top = max(r["filter_score"] for r in head) or 1.0
+        blend = {id(r): alpha * c + (1 - alpha) * r["filter_score"] / top for r, c in zip(head, ce)}
+        for r, c in zip(head, ce):
+            r["rerank_score"] = round(float(c), 6)
+        ordered = sorted(head, key=lambda r: (blend[id(r)], self._newest_key(r)), reverse=True)
+        if [id(r) for r in ordered] == [id(r) for r in head]:
+            return rows
+        out = ordered + rest
+        return self._version_order(out)
+
+    def _no_evidence(self, rows, query, no_model_wait):
+        """§3.14 step 8: True when the query asks for a fact and no row reaches evidence_floor() by the rerank
+        model. A single row (step 7 does not run for one) is scored here. No judgement when the rerank is
+        off, could not run, or failed."""
+        cfg = self.cfg
+        if not (cfg.get("evidence_gate_enabled", True) and cfg.get("rerank_enabled", True)):
+            return False
+        if not rows or not processor.is_fact_question(query):
+            return False
+        scored = [r["rerank_score"] for r in rows if "rerank_score" in r]
+        if not scored:
+            if len(rows) != 1:
+                return False
+            model = processor.get_reranker(no_wait=no_model_wait)
+            if model is None:
+                return False
+            try:
+                q = processor.rerank_query_text(query, int(cfg.get("rerank_query_chars", 300)))
+                s = processor.rerank_scores(model, q, [processor.rerank_text(rows[0].get("content", ""))])[0]
+            except Exception as e:  # noqa: BLE001
+                print(f"[n3mc-lite] Warning: evidence check skipped ({type(e).__name__}: {e})", file=sys.stderr)
+                return False
+            rows[0]["rerank_score"] = round(float(s), 6)
+            scored = [rows[0]["rerank_score"]]
+        return max(scored) < processor.evidence_floor(query, cfg)
+
     def search(self, query, limit=None, session_id=None, since=None, until=None, no_model_wait=False):
         """(normal rows, weak rows, model message or None). Rows: content, score, filter_score, id,
         session_id, turn_id, timestamp, _doc, chunk_count, _weak."""
@@ -823,26 +907,39 @@ class Database:
         if ratio > 0 and normal:
             top = max(r["filter_score"] for r in normal)
             normal = [r for r in normal if r.get("_version_group") or r["filter_score"] >= top * ratio]
-        weak = []
+        normal = self._collapse_identical(normal)                 # step 6
+        normal = self._cross_rerank(normal, q, no_model_wait)     # step 7
+        normal = normal[:limit]
         min_results = int(cfg.get("min_results", 3))
-        need = min(min_results, limit) - len(normal)
-        if need > 0 and min_results > 0 and q.strip():
-            taken = {r["id"] for r in normal}
+        weak = []
+        if self._no_evidence(normal, q, no_model_wait):           # step 8
+            for r in normal[:max(0, min(min_results, limit))]:
+                r["_weak"] = True
+                r["_no_evidence"] = True
+                weak.append(r)
+            normal = []
+        need = min(min_results, limit) - len(normal) - len(weak)
+        if need > 0 and min_results > 0 and q.strip():            # step 9
+            shown = normal + weak
+            taken = {r["id"] for r in shown}
+            contents = {r.get("content", "") for r in shown}
             all_c.sort(key=lambda r: r["filter_score"], reverse=True)
             pool = self._resolve_parents(all_c, docs)
             self._rerank(pool, q)
             pool = [r for r in pool if r["filter_score"] >= 1e-6 and r["id"] not in taken]
-            bonus = processor.related_term_bonus(q, normal, pool, float(cfg.get("weak_related_bonus", 0.025) or 0))
+            bonus = processor.related_term_bonus(q, shown, pool, float(cfg.get("weak_related_bonus", 0.025) or 0))
             pool.sort(key=lambda r: (r["filter_score"] + bonus.get(r["id"], 0.0), self._newest_key(r)), reverse=True)
+            added = 0
             for r in pool:
-                if len(weak) >= need:
+                if added >= need:
                     break
-                if r["id"] in taken:
+                if r["id"] in taken or r.get("content", "") in contents:
                     continue
                 taken.add(r["id"])
+                contents.add(r.get("content", ""))
                 r["_weak"] = True
                 weak.append(r)
-        normal = normal[:limit]
+                added += 1
         return normal, weak, msg
 
     # ── list / recall (§4.3, §5 (4)) ─────────────────────────────────────
