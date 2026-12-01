@@ -12,8 +12,8 @@ What does this PR change and why?
 
 ## Spec sync
 
-- [ ] `N3MemoryCore_v2.2.0_MCP_Spec_EN.md` updated (or N/A)
-- [ ] `N3MemoryCore_v2.2.0_MCP_Spec_JP.md` updated (or N/A)
+- [ ] `N3MemoryCore_v2.2.1_MCP_Spec_EN.md` updated (or N/A)
+- [ ] `N3MemoryCore_v2.2.1_MCP_Spec_JP.md` updated (or N/A)
 - [ ] `README.md` + `README_JP.md` updated for any user-visible change
 - [ ] `CHANGELOG.md` updated under `## Unreleased`
 
