@@ -25,7 +25,7 @@ class TestThinNames:
             pytest.skip("tomllib needs Python 3.11")
         data = tomllib.load(open(os.path.join(REPO, "pyproject.toml"), "rb"))
         s = data["project"]["scripts"]
-        assert s["n3mc-workingmemory"] == "n3mc_mcp.__main__:run" == s["n3mc-mcp-lite"]
+        assert s["n3mc-workingmemory"] == "n3mc_mcp.__main__:run" == s["n3mc-mcp-lite"] == s["n3memorycore-mcp-lite"]
         assert data["project"]["version"] == "2.2.0"
         assert "mcp>=1.0.0,<2.0.0" in data["project"]["dependencies"]
 

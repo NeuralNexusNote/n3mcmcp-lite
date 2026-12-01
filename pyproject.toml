@@ -88,6 +88,9 @@ Changelog = "https://github.com/NeuralNexusNote/n3mcmcp-lite/releases"
 n3mc-workingmemory = "n3mc_mcp.__main__:run"
 # Deprecated legacy alias kept for backward compatibility (pre-1.5 configs).
 n3mc-mcp-lite = "n3mc_mcp.__main__:run"
+# Same as the PyPI name, so that `uvx n3memorycore-mcp-lite` (how the MCP registry
+# and other package-name launchers start a server) finds an executable.
+n3memorycore-mcp-lite = "n3mc_mcp.__main__:run"
 # v2.0.0: the CLI and the Claude Code hook entries.
 n3mc-lite = "n3mc_mcp.cli:main"
 n3mc-lite-hook = "n3mc_mcp.lite_hook:main"

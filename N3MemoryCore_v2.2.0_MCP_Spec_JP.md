@@ -105,7 +105,7 @@ Claude desktop app ─(MCP, stdio)─▶ n3mc-workingmemory ───┘
 | 規則 0 と検索のリマインダは、永続の記憶として `n3mc-longtermmemory` を挙げていた | **（表示の変更）** `n3mc-pro`、`n3mc-pg`、`n3mc-longtermmemory`（N3MC MCP Pro、その PostgreSQL 版、以前の MCP Pro の MCP の登録名）を挙げる（§5 (1)、(2)） |
 | 方法 A は `claude_desktop_config.json` を書き換えていた | AI は、控えを取ってから `n3mc-workingmemory` の項目だけを置き換える（§8「自動の登録」） |
 
-**変わらないもの**：PyPI の名前 `n3memorycore-mcp-lite`、Python パッケージ `n3mc_mcp`、MCP のコマンドとサーバー名 `n3mc-workingmemory`（別名 `n3mc-mcp-lite`）、同じ名前・引数・出力の文を持つ 7 つのツール（ただし `search_memory` の文は `context_max_chars` に収まるようになった、§3.17）、Redis のレイアウトと設定（`redis_url`、`N3MC_REDIS_URL`）、保存から数えて 7 日の TTL、データフォルダ `~/.n3mc-workingmemory`（`N3MC_DATA_DIR`）、プラグイン名 `n3mc-workingmemory`、上の表の変更を除く §3 の検索と保存の決まり。v1.12.2 が保存したレコードはそのまま読める（キーとフィールドは同じ。索引は一度だけ作り直す。上の表を参照）。
+**変わらないもの**：PyPI の名前 `n3memorycore-mcp-lite`、Python パッケージ `n3mc_mcp`、MCP のコマンドとサーバー名 `n3mc-workingmemory`（別名 `n3mc-mcp-lite` と `n3memorycore-mcp-lite`）、同じ名前・引数・出力の文を持つ 7 つのツール（ただし `search_memory` の文は `context_max_chars` に収まるようになった、§3.17）、Redis のレイアウトと設定（`redis_url`、`N3MC_REDIS_URL`）、保存から数えて 7 日の TTL、データフォルダ `~/.n3mc-workingmemory`（`N3MC_DATA_DIR`）、プラグイン名 `n3mc-workingmemory`、上の表の変更を除く §3 の検索と保存の決まり。v1.12.2 が保存したレコードはそのまま読める（キーとフィールドは同じ。索引は一度だけ作り直す。上の表を参照）。
 
 ---
 
@@ -299,6 +299,7 @@ n3memorycore-mcp-lite/
 |---|---|---|
 | `n3mc-workingmemory` | `n3mc_mcp.__main__:run` | MCP の薄いクライアント（Claude デスクトップアプリが起動するコマンド） |
 | `n3mc-mcp-lite` | `n3mc_mcp.__main__:run` | `n3mc-workingmemory` の非推奨の別名（1.5 より前の設定向け） |
+| `n3memorycore-mcp-lite` | `n3mc_mcp.__main__:run` | PyPI のパッケージ名と同じ名前。`uvx n3memorycore-mcp-lite`（MCP レジストリの項目 `server.json` など、パッケージ名で起動する側のやり方）で、起動する実行ファイルが見つかるようにする |
 | `n3mc-lite` | `n3mc_mcp.cli:main` | Claude Code と人のための CLI（§13） |
 | `n3mc-lite-hook` | `n3mc_mcp.lite_hook:main` | UserPromptSubmit フック（§12） |
 | `n3mc-lite-stop-hook` | `n3mc_mcp.lite_stop_hook:main` | Stop フック（§12） |
@@ -1295,7 +1296,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 | 項目 | 値 |
 |---|---|
 | モジュール | `n3mc_mcp/server.py`（`run()`。`__main__.py` がこれを呼ぶ） |
-| コマンド | `n3mc-workingmemory`、別名 `n3mc-mcp-lite` |
+| コマンド | `n3mc-workingmemory`、別名 `n3mc-mcp-lite` と `n3memorycore-mcp-lite` |
 | 通信 | stdio だけ |
 | ライブラリ | `mcp` 1.x（`>=1.0.0,<2.0.0`）。低レベルの `mcp.server.lowlevel.Server` と `mcp.server.stdio.stdio_server` |
 | `serverInfo` | `name` = `n3mc-workingmemory`、`version` = `__version__` |
@@ -2513,7 +2514,7 @@ n3mcmcp-lite/
 
 | テストクラス | テスト内容 |
 |---|---|
-| `TestThinNames` | `n3mc-workingmemory` と `n3mc-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.2.0` と `mcp>=1.0.0,<2.0.0` を宣言する |
+| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.2.0` と `mcp>=1.0.0,<2.0.0` を宣言する |
 | `TestThinTools` | `tools/list` は、サーバーなしで §5 (3) の 7 つの定義をそのまま返す。指示は §5 (1) の文そのまま。ハンドラは `validate_input=False` で登録する（拒まれたらなしで） |
 | `TestForwarding` | 各ツールは引数を付けて `POST /tools/<name>?nudge=1` として送り、応答の文をそのまま（バイト単位で同じに）返す。`session_id` は `search_memory` / `save_memory` で、ないときだけ埋める（引数 → `N3MC_SESSION_ID` → プロセスの UUID。どの呼び出しでも同じ）。`agent_name` を埋める（引数 → `N3MC_AGENT_NAME` → `clientInfo.name` → 空。空白の引数でほかに値がなければ空にし、空白のまま保存しない）。ハンドラの中の例外は、ちょうど `Error: <メッセージ>` + `_NUDGE_GENERIC` になる。どの結果も `isError` を設定しない。`importance: "nan"` はサーバーに届き、Lite の JSON を受け取る（SDK の検証エラーではない） |
 | `TestThinNoServer` | サーバーがない / まだ起動中 / 起動に失敗した / ほかのフォルダのサーバー：`save_memory` は直接保存する（`embedding` フィールドなし、§4.6 の `warning` と `detail`）。ほかのツールは §4.6 の文を返す。Redis も止まっている → バックエンドエラーの JSON。`delete_memory` / `delete_memories_by_session` と `--delete` / `--delete-session`：未送信 → "Nothing was deleted"、完了 → 通常の応答、削除後に応答が失われた（タイムアウトを差し込む）→ `"status": "unknown"` |
