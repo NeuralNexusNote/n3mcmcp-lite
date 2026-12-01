@@ -9,6 +9,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+- **MCP Registry publication from GitHub Actions.** New workflow
+  `.github/workflows/mcp-registry-publish.yml` publishes `server.json` to the MCP
+  Registry with GitHub OIDC (no stored token) after "Publish to PyPI" succeeds,
+  or by hand (`workflow_dispatch`). The interactive `mcp-publisher login github`
+  cannot publish the organization namespace `io.github.NeuralNexusNote/*`. No
+  change to the package.
+
 ---
 
 ## [2.2.1] — 2026-12-01

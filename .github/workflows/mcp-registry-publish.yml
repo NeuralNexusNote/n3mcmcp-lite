@@ -1,0 +1,45 @@
+name: Publish to MCP Registry
+
+# Trigger: the "Publish to PyPI" workflow finished successfully (the registry
+# checks that the package version in server.json exists on PyPI), or a manual
+# run (workflow_dispatch) to publish the current server.json again.
+#
+# Authentication: GitHub OIDC (no token is stored). The OIDC credential carries
+# the repository owner, so it may publish the namespace
+# io.github.NeuralNexusNote/* (the interactive `mcp-publisher login github`
+# cannot read organization roles and is refused for this namespace).
+on:
+  workflow_run:
+    workflows: ["Publish to PyPI"]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  publish-registry:
+    name: Publish server.json to the MCP Registry
+    # For workflow_run, only after the PyPI publication succeeded.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.7.8/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher --version
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to the MCP Registry
+        run: ./mcp-publisher publish
