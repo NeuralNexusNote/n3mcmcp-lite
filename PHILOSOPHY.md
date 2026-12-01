@@ -53,7 +53,7 @@ Fork it, edit it, vendor it into your own project; nothing here assumes
 you will re-derive the code from a spec.
 
 That said, a protocol specification ships alongside the code
-([`N3MemoryCore_MCP_Spec_EN.md`](./N3MemoryCore_MCP_Spec_EN.md)) for
+([`N3MemoryCore_v2.1.0_MCP_Spec_EN.md`](./N3MemoryCore_v2.1.0_MCP_Spec_EN.md)) for
 people who want to *modify* the server without breaking contracts — the
 RediSearch index layout, the hybrid ranking formula, the dedup
 thresholds, and the optional extension points (cross-encoder reranker,
@@ -150,7 +150,7 @@ Lite 版です。Lite は Pro の機能制限版ではなく、**別の用途を
 そのまま使う — いずれも問題ありません。**
 
 なお、コードと一緒にプロトコル仕様書
-（[`N3MemoryCore_MCP_Spec_JP.md`](./N3MemoryCore_MCP_Spec_JP.md)）を
+（[`N3MemoryCore_v2.1.0_MCP_Spec_JP.md`](./N3MemoryCore_v2.1.0_MCP_Spec_JP.md)）を
 同梱しています。これは「**契約を壊さずに改造したい人向けの参考資料**」
 です。RediSearch インデックスの構造、ハイブリッドランキング式、重複
 判定のしきい値、オプション拡張ポイント（クロスエンコーダ・リランカー、
