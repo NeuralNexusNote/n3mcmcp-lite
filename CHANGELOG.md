@@ -9,6 +9,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+---
+
+## [2.2.0] — 2026-12-01
+
 ### Changed
 - **Weak matches of the same story come first.** New setting
   `weak_related_bonus` (0.025; `0` turns it off). When weak matches fill up to

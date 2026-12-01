@@ -21,7 +21,7 @@ Other approaches you thought about and why they fall short.
 
 ## Spec impact
 
-Does this change `N3MemoryCore_v2.1.0_MCP_Spec_EN.md` / `_JP.md`? Which sections?
+Does this change `N3MemoryCore_v2.2.0_MCP_Spec_EN.md` / `_JP.md`? Which sections?
 
 - [ ] No spec change (internal-only / pure additive)
 - [ ] Adds a section
