@@ -1125,6 +1125,64 @@ class TestParentDeleteTouchesOnlyItsKeys:
         assert all(rconn.get(k) == b"foreign" for k in self.FOREIGN)
 
 
+class TestResaveAfterDeleteLiteralPrefix:
+    """A record saved without a role whose text begins with a role prefix ("[user] ...") and has a
+    turn_id owns the global guard. Its delete releases that guard, so the same text can be saved again;
+    a hook record with the same text and turn_id keeps its own guard and TTL."""
+
+    SHORT = "[user] literal note"
+    LONG = "[user] literal long " + "abc " * 120
+
+    def test_single_delete_memory(self, db):
+        r = db.save_memory(self.SHORT, turn_id="manual")
+        assert r["status"] == "saved"
+        assert db.delete_memory(r["id"])["status"] == "deleted"
+        assert db.save_memory(self.SHORT, turn_id="manual")["status"] == "saved"
+
+    def test_parent_delete_memory(self, db):
+        r = db.save_memory(self.LONG, turn_id="manual")
+        assert r["status"] == "saved" and r["chunks"] > 1
+        assert db.delete_memory(r["parent_id"])["status"] == "deleted"
+        r2 = db.save_memory(self.LONG, turn_id="manual")
+        assert r2["status"] == "saved" and r2["parent_id"] != r["parent_id"]
+
+    def test_delete_by_session(self, db):
+        db.save_memory(self.SHORT, turn_id="manual", session_id="S-lit")
+        db.save_memory(self.LONG, turn_id="manual", session_id="S-lit")
+        out = db.delete_by_session("S-lit")
+        assert out["singles_deleted"] == 1 and out["documents_deleted"] == 1
+        assert db.save_memory(self.SHORT, turn_id="manual", session_id="S-lit")["status"] == "saved"
+        assert db.save_memory(self.LONG, turn_id="manual", session_id="S-lit")["status"] == "saved"
+
+    def _pair(self, db, rconn, long):
+        body = ("shared text " + ("xyz " * 120 if long else "short")).strip()
+        stored = "[user] " + body
+        mcp = db.save_memory(stored, turn_id="t-1")                     # no role: the global guard
+        hook = db.save_memory(body, turn_id="t-1", role="user")         # the turn's guard
+        assert mcp["status"] == "saved" and hook["status"] == "saved"
+        cand = (D.doc_guard_candidates if long else D.single_guard_candidates)(stored, "t-1")
+        key = "parent_id" if long else "id"
+        assert rconn.get(cand[0]) == mcp[key].encode() and rconn.get(cand[1]) == hook[key].encode()
+        return mcp, hook, cand, key
+
+    def test_mcp_and_hook_coexist_delete_mcp(self, db, rconn):
+        for long in (False, True):
+            mcp, hook, cand, key = self._pair(db, rconn, long)
+            db.delete_memory(mcp[key])
+            assert not rconn.exists(cand[0])
+            assert rconn.get(cand[1]) == hook[key].encode() and 0 < rconn.ttl(cand[1]) <= 604800
+            db.delete_memory(hook[key])
+            assert not rconn.exists(cand[1])
+
+    def test_mcp_and_hook_coexist_delete_hook(self, db, rconn):
+        for long in (False, True):
+            mcp, hook, cand, key = self._pair(db, rconn, long)
+            db.delete_memory(hook[key])
+            assert not rconn.exists(cand[1])
+            assert rconn.get(cand[0]) == mcp[key].encode() and 0 < rconn.ttl(cand[0]) <= 604800
+            db.delete_memory(mcp[key])
+
+
 class TestRecallThreadSessions:
     """recall_thread lists only the session of the turn; a turn_id in several sessions is not merged."""
 

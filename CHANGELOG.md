@@ -40,6 +40,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **Identical content once** (step 5a). Rows with exactly the same content
   (the same message saved in several exchanges) are shown once, at the highest
   position, with the values of the newest record.
+- **A long document is reranked by the chunks that matched.** The rerank model
+  reads only the first 512 tokens, so an answer near the end of a long parent
+  document was not seen and the document fell to the weak matches. The model
+  now scores up to 3 matched chunks of the parent and keeps the highest; the
+  result still shows the parent's full text.
+
+### Fixed
+- **A deleted text can be saved again.** A record saved without a role whose
+  text starts with `[user] ` and that has a `turn_id` kept its duplicate guard
+  after `delete_memory` or `delete_memories_by_session`, so saving the same
+  text answered `duplicate` until the guard expired (7 days). A delete now
+  releases every guard the record may own, each only when it holds the
+  deleted record's id. Guards left behind by earlier versions expire with
+  their TTL.
+- README: `b_local` is the `importance` given at save time only; a search adds
+  no frequency boost (the table said `stored_importance + access_count`).
 
 ### Docs
 - The Phase 4 quality review has a second prompt (②): reduce the cases where

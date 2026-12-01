@@ -63,16 +63,22 @@ return 0
 
 _DEL_WITH_GUARD = """
 local n = redis.call('DEL', KEYS[1])
-if redis.call('GET', KEYS[2]) == ARGV[1] then redis.call('DEL', KEYS[2]) end
+for i = 2, #KEYS do
+  if redis.call('GET', KEYS[i]) == ARGV[1] then redis.call('DEL', KEYS[i]) end
+end
 return n
 """
 
 _DEL_GUARD_IF_OWNED = """
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('DEL', KEYS[1])
+local n = 0
+for i = 1, #KEYS do
+  if redis.call('GET', KEYS[i]) == ARGV[1] then n = n + redis.call('DEL', KEYS[i]) end
 end
-return 0
+return n
 """
+
+# The chunks of one parent document the rerank model reads (§3.14 step 7): its best-scored hit chunks.
+RERANK_DOC_CHUNKS = 3
 
 _RETURN_FIELDS = ["content", "timestamp", "timestamp_epoch", "owner_id", "local_id", "agent_name",
                   "session_id", "turn_id", "importance", "parent_id"]
@@ -143,6 +149,25 @@ def doc_guard_key(content: str, turn_id: str = "") -> str:
     if is_hook_record(content, turn_id):
         return f"{DOCSHA_PREFIX}{turn_id}:{guard_hash(content)}"
     return f"{DOCSHA_PREFIX}{guard_hash(content)}"
+
+
+def _guard_candidates(prefix: str, content: str, turn_id: str = "") -> list:
+    """Every guard a stored record may own (§3.5, §3.16): the global one, and the turn's one when the
+    record has a turn_id. The content alone cannot tell which one the save used (an MCP save may begin
+    with "[user] " too), so a delete releases each candidate whose value is the deleted id, atomically."""
+    h = guard_hash(content)
+    keys = [f"{prefix}{h}"]
+    if turn_id:
+        keys.append(f"{prefix}{turn_id}:{h}")
+    return keys
+
+
+def single_guard_candidates(content: str, turn_id: str = "") -> list:
+    return _guard_candidates(SHA_PREFIX, content, turn_id)
+
+
+def doc_guard_candidates(content: str, turn_id: str = "") -> list:
+    return _guard_candidates(DOCSHA_PREFIX, content, turn_id)
 
 
 def _check_field(name, value):
@@ -644,7 +669,15 @@ class Database:
 
     def _resolve_parents(self, rows, docs):
         """Fold chunk hits into their parent documents; keep the best-scored hit per parent (rows must be
-        sorted best first). Orphan chunks stay as single rows."""
+        sorted best first). Orphan chunks stay as single rows. A parent row keeps the texts of its best
+        RERANK_DOC_CHUNKS hit chunks in _rerank_texts: the rerank model reads them, not the whole parent."""
+        hits = {}
+        for r in rows:
+            pid = r.get("parent_id") or ""
+            if pid and pid in docs:
+                lst = hits.setdefault(pid, [])
+                if len(lst) < RERANK_DOC_CHUNKS and r.get("content") and r.get("content") not in lst:
+                    lst.append(r["content"])
         out = []
         seen = set()
         for r in rows:
@@ -662,6 +695,7 @@ class Database:
                 nr["chunk_count"] = d["chunk_count"]
                 nr["chunk_ids"] = d["chunk_ids"]
                 nr["turn_id"] = d["turn_id"] or r.get("turn_id", "")
+                nr["_rerank_texts"] = hits.get(pid) or [r.get("content", "")]
                 out.append(nr)
             else:
                 key = ("id", r["id"])
@@ -792,6 +826,22 @@ class Database:
             out.append(merged)
         return out
 
+    @staticmethod
+    def _model_scores(model, query, rows):
+        """The rerank model's score of each row: a parent document row is scored by each of its hit chunks
+        (_rerank_texts) and keeps the highest; any other row by its content."""
+        pairs, owner = [], []
+        for i, r in enumerate(rows):
+            texts = r.get("_rerank_texts") if r.get("_doc") else None
+            for t in (texts or [r.get("content", "")]):
+                pairs.append(processor.rerank_text(t))
+                owner.append(i)
+        ce = processor.rerank_scores(model, query, pairs)
+        best = [None] * len(rows)
+        for i, c in zip(owner, ce):
+            best[i] = c if best[i] is None else max(best[i], c)
+        return best
+
     def _cross_rerank(self, rows, query, no_model_wait):
         """§3.14 step 7: reorder the first rerank_candidates rows by rerank_alpha × model score +
         (1 − rerank_alpha) × score ÷ the top score among them (score holds time_decay and b_session, so
@@ -809,7 +859,7 @@ class Database:
         try:
             alpha = float(cfg.get("rerank_alpha", 0.6))
             q = processor.rerank_query_text(query, int(cfg.get("rerank_query_chars", 300)))
-            ce = processor.rerank_scores(model, q, [processor.rerank_text(r.get("content", "")) for r in head])
+            ce = self._model_scores(model, q, head)
         except Exception as e:  # noqa: BLE001
             print(f"[n3mc-lite] Warning: rerank skipped ({type(e).__name__}: {e})", file=sys.stderr)
             return rows
@@ -841,7 +891,7 @@ class Database:
                 return False
             try:
                 q = processor.rerank_query_text(query, int(cfg.get("rerank_query_chars", 300)))
-                s = processor.rerank_scores(model, q, [processor.rerank_text(rows[0].get("content", ""))])[0]
+                s = self._model_scores(model, q, rows[:1])[0]
             except Exception as e:  # noqa: BLE001
                 print(f"[n3mc-lite] Warning: evidence check skipped ({type(e).__name__}: {e})", file=sys.stderr)
                 return False
@@ -1042,8 +1092,8 @@ class Database:
     # ── delete (§3.5, §3.11, §4.3) ───────────────────────────────────────
 
     def _delete_single(self, pipe_or_client, rec_id, content, turn_id):
-        gkey = single_guard_key(content, turn_id)
-        self._script("delguard", _DEL_WITH_GUARD)(keys=[MEM_PREFIX + rec_id, gkey], args=[rec_id],
+        gkeys = single_guard_candidates(content, turn_id)
+        self._script("delguard", _DEL_WITH_GUARD)(keys=[MEM_PREFIX + rec_id, *gkeys], args=[rec_id],
                                                  client=pipe_or_client)
 
     def _doc_chunk_ids(self, pid, fields):
@@ -1086,12 +1136,12 @@ class Database:
             if _s(vals[0]) != owner:
                 return {"status": "not_found", "id": bare}
             chunk_ids = self._doc_chunk_ids(bare, {"chunk_ids": _s(vals[3]).split()})
-            gkey = doc_guard_key(_s(vals[1]), _s(vals[2]))
+            gkeys = doc_guard_candidates(_s(vals[1]), _s(vals[2]))
             pipe = c.pipeline(transaction=True)
             pipe.delete(DOC_PREFIX + bare)
             for cid in chunk_ids:
                 pipe.delete(MEM_PREFIX + cid)
-            self._script("delguardonly", _DEL_GUARD_IF_OWNED)(keys=[gkey], args=[bare], client=pipe)
+            self._script("delguardonly", _DEL_GUARD_IF_OWNED)(keys=gkeys, args=[bare], client=pipe)
             pipe.execute()
             return {"status": "deleted", "id": bare, "chunks_deleted": len(chunk_ids)}
         vals = c.hmget(MEM_PREFIX + bare, ["owner_id", "content", "turn_id", "parent_id"])
@@ -1133,7 +1183,7 @@ class Database:
         pipe = c.pipeline(transaction=True)
         for pid, f in docs.items():
             pipe.delete(DOC_PREFIX + pid)
-            self._script("delguardonly", _DEL_GUARD_IF_OWNED)(keys=[doc_guard_key(f["content"], f["turn_id"])],
+            self._script("delguardonly", _DEL_GUARD_IF_OWNED)(keys=doc_guard_candidates(f["content"], f["turn_id"]),
                                                              args=[pid], client=pipe)
         for cid in doc_chunks:
             pipe.delete(MEM_PREFIX + cid)

@@ -288,3 +288,71 @@ class TestSearch:
         rows = [r for r in normal + weak if r["content"] == "[user] 同じ本文の記録です"]
         assert len(rows) == 1
         assert rows[0]["id"] == b["id"]
+
+
+class TruncatingModel(FakeModel):
+    """Like the real model (max_length 512 tokens): it reads only the first `limit` characters of a text."""
+
+    def __init__(self, scores, limit=500):
+        super().__init__(scores)
+        self.limit = limit
+
+    def predict(self, pairs, batch_size=16):
+        return super().predict([(q, t[:self.limit]) for q, t in pairs], batch_size)
+
+
+class TestParentEvidenceInChunks:
+    """A parent document is scored by its hit chunks, so an answer far from its start still counts."""
+
+    FILL = "資料の書式を整え、改訂履歴を付録に残す。"
+    ANSWER = "氷河観測所の避難集合場所は北側の青い時計塔です。"
+    QUERY = "氷河観測所の避難集合場所はどこ？"
+    SHORT = ["青葉計画の予算は百二十万円です。", "北斗実験の開始日は五月十二日です。",
+             "白鷺会議の議事録は杉山さんが担当します。", "作業日誌は毎朝記入します。"]
+
+    def _doc(self, where):
+        if where == "head":
+            return self.ANSWER + self.FILL * 110
+        if where == "middle":
+            return self.FILL * 55 + self.ANSWER + self.FILL * 55
+        return self.FILL * 110 + self.ANSWER
+
+    @pytest.mark.parametrize("where", ["head", "middle", "tail"])
+    def test_parent_first_once(self, db, monkeypatch, where):
+        r = db.save_memory(self._doc(where), session_id="S")
+        assert r["status"] == "saved" and r["chunks"] > 3
+        for t in self.SHORT:
+            db.save_memory(t, session_id="S")
+        _use_model(monkeypatch, TruncatingModel({"北側の青い時計塔": 0.99}))
+        normal, weak, _m = db.search(self.QUERY, session_id="S")
+        assert normal and normal[0]["id"] == r["parent_id"] and normal[0]["_doc"]
+        assert [x["id"] for x in normal + weak].count(r["parent_id"]) == 1
+        assert normal[0]["content"] == self._doc(where)          # the parent's full text is returned
+
+    def test_short_answers_and_unknown_kept(self, db, monkeypatch):
+        db.save_memory(self._doc("tail"), session_id="S")
+        for t in self.SHORT:
+            db.save_memory(t, session_id="S")
+        for q, key in (("青葉計画の予算はいくら？", "百二十万円"), ("北斗実験の開始日はいつ？", "五月十二日"),
+                       ("白鷺会議の議事録は誰が担当？", "杉山さん")):
+            _use_model(monkeypatch, TruncatingModel({key: 0.99}))     # the model scores only this answer
+            normal, _w, _m = db.search(q, session_id="S")
+            assert normal and key in normal[0]["content"], q
+        _use_model(monkeypatch, TruncatingModel({}))
+        for q in ("紅葉祭の会場はどこ？", "銀河計画の締切はいつ？", "黒潮会議の司会は誰？"):
+            normal, _w, _m = db.search(q, session_id="S")
+            assert normal == [], q
+
+    def test_single_parent_row_uses_chunks(self, db, monkeypatch):
+        r = db.save_memory(self._doc("tail"), session_id="S")
+        _use_model(monkeypatch, TruncatingModel({"北側の青い時計塔": 0.99}))
+        normal, _w, _m = db.search(self.QUERY, session_id="S")
+        assert normal and normal[0]["id"] == r["parent_id"] and normal[0]["rerank_score"] >= 0.99
+
+    def test_model_reads_at_most_the_cap(self, monkeypatch):
+        m = FakeModel({})
+        rows = [{"id": "p", "_doc": True, "content": "whole", "_rerank_texts": ["a", "b", "c"]},
+                {"id": "s", "content": "single"}]
+        assert D.Database._model_scores(m, "q", rows) == [0.0, 0.0]
+        assert [t for _q, t in m.calls[0]] == ["a", "b", "c", "single"]
+        assert D.RERANK_DOC_CHUNKS == 3
