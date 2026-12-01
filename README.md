@@ -247,7 +247,7 @@ Plugin users (no pip installation):
 
 Restart Claude Code (and the desktop app). Closing the window is not always enough: the app can keep running in the background. On Windows, open the "^" at the right end of the taskbar (near the clock); if a Claude icon is there, right-click it and quit. If unsure, sign out of Windows once and sign in again (Start menu → your account icon at the bottom left → **Sign out**), or restart the PC. Memory starts with the next
 session. On the first start the resident server downloads and loads the
-embedding model, about 1.1 GB (later starts use the cache). The hooks do not wait
+embedding model, about 1.1 GB, and the rerank model, about 150 MB (later starts use the cache). The hooks do not wait
 for it: until the model is ready, the memory search uses keywords only and
 says so in a notice, and messages are saved without vectors, which are added
 later automatically. The MCP tools and the CLI wait up to 20 seconds for the
@@ -291,10 +291,11 @@ for resending.
 - ⚡ **Automatic in Claude Code** — The hooks save every non-empty message and reply and search with every message, whatever the model decides. No tool call is needed.
 - 🔗 **One memory for Claude Code and the desktop app** — Both reach the same resident server and the same Redis.
 - 🔍 **Semantic search** — Finds relevant past conversations even when the exact words differ.
+- 🎯 **The answer comes first** — A rerank model on the CPU (`hotchpotch/japanese-reranker-xsmall-v2`) reads the question and each record together and moves the record that answers it to the top. When a question asks for a fact that no record holds, records that are only related are not shown as the answer, and one line says so.
 - 🌐 **Multilingual out of the box** — CPU-only, no LLM/GPU required. NFKC fold (`ｱﾙﾌｧ`↔`アルファ`, `１２３`↔`123`, ligatures), bigram coverage for Japanese / Chinese / Korean / Thai / Lao / Myanmar / Khmer, diacritic cross-match for Latin scripts (`café`↔`cafe`).
 - 🛡️ **Encoding safety** — UTF-8 reconfigure of stdin/stdout/stderr on Windows (cp932 → UTF-8), lone-surrogate sanitization on every input.
 - 🔄 **Context across sessions** — Working memory that lasts **7 days** (auto-expires via Redis TTL).
-- 🧠 **Model loaded once** — One resident server loads the embedding model for the hooks, the CLI and every MCP client.
+- 🧠 **Models loaded once** — One resident server loads the embedding model and the rerank model for the hooks, the CLI and every MCP client.
 - 🏢 **One person, one memory** — Memories are not shared between people: each `config.json` has its own `owner_id`, and search shows only that owner's records. Use one Redis per installation.
 - 🧹 **Ephemerality is a design feature** — 7-day auto-expiry means failed attempts and abandoned designs don't bleed into the next task.
 - 💰 **Reduces token waste** — Memory search uses local embeddings (`intfloat/multilingual-e5-base`) and costs zero Claude tokens.
@@ -402,6 +403,7 @@ What does go over the network:
 - **Installing** — `pip` and `uvx` download the package and its dependencies from PyPI; the Claude Code marketplace path fetches the plugin from the `NeuralNexusNote/n3mcmcp-lite` GitHub repository.
 - **The Redis Stack image** — The first `docker run` downloads `redis/redis-stack-server` from Docker Hub.
 - **The embedding model download** — On the first start, `intfloat/multilingual-e5-base` (about 1.1 GB) is downloaded from Hugging Face.
+- **The rerank model download** — On the first start, `hotchpotch/japanese-reranker-xsmall-v2` (about 150 MB) is downloaded from Hugging Face. It runs on the CPU. When it cannot be fetched, search runs without the rerank. Set `rerank_enabled` to `false` in `config.json` and it is not fetched.
 - **A Redis on another machine** — If you point `redis_url` / `N3MC_REDIS_URL` at another machine, every memory you save and every search goes over the network to that machine.
 - **What the AI reads** — The `# Recalled Memory Context` block and the results of `search_memory` become part of the conversation, so they are sent, together with your message, to the AI service behind your application (Anthropic, for Claude). N3MC does not upload your Redis contents anywhere.
 
@@ -461,7 +463,7 @@ five ID fields. Most users only ever touch `session_id` (and rarely
 |-----------------------|---------------------------------|--------------------------------------------|----------------------------------------|---------|
 | `id` (PK)             | Redis hash                      | Per record (UUIDv7, time-ordered)          | **One record**                         | Unique identifier for each memory — used for `delete_memory` and dedup. |
 | `owner_id`            | `config.json`                   | First startup (UUIDv4)                     | **Owner / installation**               | Identifies whose data this is. Validated on every `save_memory`; mismatched payloads are rejected with `owner_id mismatch`. |
-| `local_id` (agent_id) | `config.json`                   | First startup (UUIDv4)                     | **Agent / install**                    | Stored on every row, but **does not feed Lite's `b_local` ranking** — `b_local` is computed from `stored_importance + access_count` only. |
+| `local_id` (agent_id) | `config.json`                   | First startup (UUIDv4)                     | **Agent / install**                    | Stored on every row, but **does not feed Lite's `b_local` ranking** — `b_local` is the `importance` given at save time only (clamped to 0.5–2.0, default 1.0); a search adds no frequency boost. |
 | `session_id`          | Redis hash                      | Per task / project / conversation (string) | **Task / project / conversation**      | Drives the **`b_session` ranking bias** (`b_session_match=1.0`, `b_session_mismatch=0.6`) and is the filter key for `delete_memories_by_session`. Hook records: Claude Code's `session_id`. MCP: per-call argument → `N3MC_SESSION_ID` → a UUIDv4 made when the MCP entry started. |
 | `agent_name`          | Redis hash                      | Per save (free-form string)                | **Agent display label**                | Hook records: always `"claude-code"`. MCP: the argument, else `N3MC_AGENT_NAME`, else the client's name from `initialize`. Not used in ranking. |
 
@@ -553,7 +555,7 @@ port (18524), its own hook commands (`n3mc-lite-hook`,
 | **Saving in Claude Code** | Up to the model | **Every message and reply, by hooks** |
 | **Client surface** | The vendor's product only | **Claude Code (hooks) and any MCP client** |
 | **Verbatim recall** | Opaque (may be summarized) | **Parent-document contract — the full text returned as saved (code blocks as `[code omitted]`)** |
-| **Search internals** | Black box | **Hybrid BM25 + e5 vectors + CJK bigram + time decay + lightweight reranker, all parameters visible and tunable** |
+| **Search internals** | Black box | **Hybrid BM25 + e5 vectors + CJK bigram + time decay + lightweight reranker + small CPU cross-encoder, all parameters visible and tunable** |
 | **Inspect / control** | UI only | **List, recall, delete and bulk-delete by `session_id` on raw records** |
 | **Persistence** | Tied to the vendor's service | **Redis with a 7-day TTL** — short-lived by design, but you own the container |
 

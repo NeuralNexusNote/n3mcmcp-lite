@@ -19,8 +19,47 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   search only (no extra SQL, no model call). The normal results and their
   order do not change. This helps a fact told over several exchanges
   (multi-session conversations such as LoCoMo).
+- **Cross-encoder rerank on the CPU** (spec §3.14 step 5b). After the relative
+  cut, the first `rerank_candidates` (20) rows are reordered by
+  `rerank_alpha` (0.6) × the score of `hotchpotch/japanese-reranker-xsmall-v2`
+  (about 150 MB, `sentence-transformers` `CrossEncoder`, no new dependency)
+  + the rest × `score` ÷ the top `score` (so time decay and the session match
+  still take part in the order). `score` and
+  `filter_score` are not rewritten. The resident server loads the model in the
+  background after the embedding model; a hook search does not wait for it,
+  and a missing model or a failed scoring keeps the order. New settings
+  `rerank_enabled`, `rerank_model`, `rerank_alpha`, `rerank_query_chars`,
+  `rerank_candidates`.
+- **No answer rows for a fact question that no record answers** (step 5c).
+  For a short question that asks for a fact (いつ・誰・どこ・いくら・何日・なぜ・
+  どうやって・〜を教えて・〜ましたか …, who / when / where / why / how /
+  tell me / Did …? …), when no row reaches the rerank-score floor
+  (`evidence_min_rerank` 0.1 with kana or kanji, `evidence_min_rerank_latin`
+  0.02 without), the rows become weak matches and the output adds a line that
+  no stored record answers the question. New setting `evidence_gate_enabled`.
+- **Identical content once** (step 5a). Rows with exactly the same content
+  (the same message saved in several exchanges) are shown once, at the highest
+  position, with the values of the newest record.
+- **A long document is reranked by the chunks that matched.** The rerank model
+  reads only the first 512 tokens, so an answer near the end of a long parent
+  document was not seen and the document fell to the weak matches. The model
+  now scores up to 3 matched chunks of the parent and keeps the highest; the
+  result still shows the parent's full text.
+
+### Fixed
+- **A deleted text can be saved again.** A record saved without a role whose
+  text starts with `[user] ` and that has a `turn_id` kept its duplicate guard
+  after `delete_memory` or `delete_memories_by_session`, so saving the same
+  text answered `duplicate` until the guard expired (7 days). A delete now
+  releases every guard the record may own, each only when it holds the
+  deleted record's id. Guards left behind by earlier versions expire with
+  their TTL.
+- README: `b_local` is the `importance` given at save time only; a search adds
+  no frequency boost (the table said `stored_importance + access_count`).
 
 ### Docs
+- The Phase 4 quality review has a second prompt (②): reduce the cases where
+  records that are only related are presented as the basis for an answer.
 - The steps for a Python that the AI client cannot see yet also say to close every
   AI client and to quit Claude from the "^" at the right end of the taskbar.
 

@@ -236,7 +236,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 >
 > git は要らない。`git clone` ではなくコピーでコードを受け取った場合も、git なしで続けよ。
 
-> **⚠️ 初回ダウンロード**：`sentence-transformers` が初回ツール使用時に `multilingual-e5-base` モデル（~1.1 GB）をダウンロードします。その間サーバーは無応答に見えますが、これは想定動作です。キャッシュ後は数秒で起動します。
+> **⚠️ 初回ダウンロード**：`sentence-transformers` が初回ツール使用時に `multilingual-e5-base` モデル（~1.1 GB）をダウンロードします。その間サーバーは無応答に見えますが、これは想定動作です。キャッシュ後は数秒で起動します。続けて、並べ直しのモデル `hotchpotch/japanese-reranker-xsmall-v2`（約 150 MB、§3.14 の手順 5b）も初回だけダウンロードします。取れないときは、並べ直しなしで動きます（検索は止まりません）。追加の pip パッケージは要りません（`sentence-transformers` の `CrossEncoder` を使います）。
 
 > **重要：文字数上限（設計制約）**
 > - フックの保存（Claude Code）：空でないすべてのメッセージと応答を丸ごと保存する。長さやスキップのパターンによる絞り込みはない。長いものは下の親ドキュメントの経路をとる（§3.16）。
@@ -282,7 +282,7 @@ n3memorycore-mcp-lite/
 ├── tests/                          # pytest suite (§9)
 │   ├── conftest.py
 │   ├── test_database.py  test_processor.py  test_server.py  test_regressions.py
-│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py
+│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_rerank.py
 └── examples/
     └── claude_desktop_config.json  # the desktop registration of §8 (no claude_code_mcp.json: Claude Code uses hooks)
 ```
@@ -503,8 +503,8 @@ n3mc_idx                    RediSearch インデックス、ON HASH PREFIX 1 mem
 - **親ドキュメントは非インデックス**：`doc:` / `docsha:` は RediSearch の `PREFIX 1 mem:` に該当しないため検索インデックス対象外。検索ヒットは常にチャンク（`mem:*`）経由で、親は post-lookup で引く（[§3.11](#311-全文再現親ドキュメントチャンクパターン)）。
 - **削除のセマンティクス**：`delete_memory` は ID のキーを見て自動分岐する：
   - 設定の `owner_id` のレコードだけを削除する（別のオーナーの ID → `not_found`）。
-  - ID が `doc:<uuid>` に存在 → 親ドキュメント＋`docsha:<sha1>`＋その `chunk_ids` に列挙された全チャンク（`chunk_ids` のない古い親では `parent_id` が一致するチャンク、§3.11）を単一の `MULTI`/`EXEC` パイプラインで削除（cascade）。ガード `docsha:<turn_id>:<sha1>`（または `docsha:<sha1>`）は、**`GET` の値がこの親の ID と一致するときだけ**消す。消すのは、ガードの鍵だけを受け取る Lua スクリプト（`DEL_GUARD_IF_OWNED`：`GET KEYS[1] == ARGV[1]` なら `DEL KEYS[1]`）。このスクリプトにほかの鍵を渡さない（仮の名前の鍵も渡さない）：削除が持ち主でない鍵にはさわらない。Redis にはほかのデータがあるかもしれないため。`delete_memories_by_session` も、そのセッションの親ごとに同じように消す。
-  - それ以外 → `mem:<uuid>` とその sha ガードを削除。**ただし独立したレコードに限り、ガードはこのレコードを指しているときだけ消す**：子チャンク（`parent_id` が空でない）はガードを持たないので、消すのは `mem:<uuid>` だけ。独立したレコードでは、1 つの Lua スクリプトでレコードを消し、`mem:sha:<turn_id>:<sha1>` は `GET` の値がこの ID と一致するときだけ消す。`delete_memories_by_session` も、独立したレコードごとに同じ確認をする。（チャンクと一緒にガードを消すと、同じ本文の独立したレコードのガードまで消え、次にその本文を保存すると再び `saved` になり、二重に保存される。）
+  - ID が `doc:<uuid>` に存在 → 親ドキュメント＋`docsha:<sha1>`＋その `chunk_ids` に列挙された全チャンク（`chunk_ids` のない古い親では `parent_id` が一致するチャンク、§3.11）を単一の `MULTI`/`EXEC` パイプラインで削除（cascade）。ガードは、候補の `docsha:<sha1>` と（親に `turn_id` があれば）`docsha:<turn_id>:<sha1>` のそれぞれを、**`GET` の値がこの親の ID と一致するときだけ**消す（§3.16 の「このガードの削除」）。消すのは、ガードの鍵だけを受け取る Lua スクリプト（`DEL_GUARD_IF_OWNED`：各 `KEYS[i]` について `GET KEYS[i] == ARGV[1]` なら `DEL KEYS[i]`）。このスクリプトにほかの鍵を渡さない（仮の名前の鍵も渡さない）：削除が持ち主でない鍵にはさわらない。Redis にはほかのデータがあるかもしれないため。`delete_memories_by_session` も、そのセッションの親ごとに同じように消す。
+  - それ以外 → `mem:<uuid>` とその sha ガードを削除。**ただし独立したレコードに限り、ガードはこのレコードを指しているときだけ消す**：子チャンク（`parent_id` が空でない）はガードを持たないので、消すのは `mem:<uuid>` だけ。独立したレコードでは、1 つの Lua スクリプトでレコードを消し、候補のガード `mem:sha:<sha1>` と（`turn_id` があれば）`mem:sha:<turn_id>:<sha1>` は、それぞれ `GET` の値がこの ID と一致するときだけ消す。`delete_memories_by_session` も、独立したレコードごとに同じ確認をする。（チャンクと一緒にガードを消すと、同じ本文の独立したレコードのガードまで消え、次にその本文を保存すると再び `saved` になり、二重に保存される。）
 
 ### 3.6 ランキング式
 
@@ -741,6 +741,8 @@ fts_query = f"(@content_fts:({q}) | @content_ngram:({q}))"
 >
 > **スレッド安全性**：上記バックグラウンドロードと「最初のツール呼び出し」が競合して `get_model()` が 2 スレッドから同時に呼ばれうる。`get_model()` は **double-checked locking**（`threading.Lock`）でシングルトンを保護すること。
 
+> **並べ直しのモデル**（§3.14 の手順 5b）：`rerank_enabled` が `true` なら、常駐サーバーは起動のときに、埋め込みモデルのロックが空くのを待ってから、並べ直しのモデルを別のバックグラウンドのスレッドで読み込む（`start_rerank_background_load()`、自分のロックで守る）。読み込めないときの扱いは埋め込みモデルと同じ（`stderr` に 1 行、60 秒は読み込み直さない）だが、検索は止めず、並べ直しを飛ばすだけで、通知も出さない。
+
 手順 1 は完了してからでないとツール呼び出しを受け付けない。手順 2・3・4 はベストエフォート — 到達できない Redis や、RediSearch のない Redis（手順 3）はプロセスを止めないが、使える状態になるまでツールは無効（ツール呼び出しのたびに再試行する）。**手順 4 は上記の通りバックグラウンド化必須。**
 
 ### 3.10 修復
@@ -966,16 +968,31 @@ KNN の候補をそのまま全部順位付けしてはならない。`multiling
    - 各グループ内で行を `(timestamp_epoch, id)` の新しい順に並べ替える（`id` は UUIDv7 なので、同じ秒に保存した行も順序が付く）。**各位置のスコアはそのまま** — 動くのは行だけなので、最新版がグループ内の最高スコアを引き継ぐ。**2 件以上のグループの全員**に `_version_group`（1 から始まるグループ番号）を付ける。最新版がもともと先頭で何も動かなかったときも付ける（下の相対カットで旧版が残るように）。何も削除しない。`chunk_ids` がなかった時期に保存した親ドキュメントは代表がないので、グループにしない。
    - 0.98 は `multilingual-e5-base` での計測値：同じ設定の作り直し → 1.0、形が同じで値が違う設定 → 0.88〜0.91、1 つの長い返答内の別項目 → 最大 0.95。
 5. **相対カット** — **`filter_score`** が最も高い `filter_score` × `relative_min_score_ratio`（既定 `0.6`）未満の結果を落とす。ただし `_version_group` の印が付いた行は除く（旧版を新版の隣に残すため）。`0.0` で無効化。手順 4 は各位置の `score` をそのままにして行を動かすが、`filter_score` も同じように位置と一緒に残る。
-6. **弱い候補による最低件数の補充** — 手順 5 の後に残った結果が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
+   - **5a. 完全に同じ content の集約** — content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim` と `keyword_relevance` のもとの値、`_version_group`、`rerank_score`）はその位置の行のままにし（その位置の行にない値は持たせない）、**それ以外のすべての値**（`id`、`timestamp`、`timestamp_epoch`、`turn_id`、`session_id`、`agent_name`、`parent_id` など）は**新しい記録**（`(timestamp_epoch, id)` が新しい行）から取る。フックの記録は往復ごとに重複を判定する（§3.8）ので、「はい」のような同じ発言は往復ごとに別の記録になり、同じ文が何行も並ぶ。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `turn_id` は古い記録のものになり、表示の出典と、`id` で引いた記録が食い違う。
+   - **5b. クロスエンコーダーによる並べ直し**（`rerank_enabled`、既定 `true`） — 結果が 2 件以上あるとき、上から `rerank_candidates`（既定 `20`）件を並べ直し、残りはその後ろにそのまま付ける。
+     - **モデル**: `hotchpotch/japanese-reranker-xsmall-v2`（約 150 MB。`sentence_transformers.CrossEncoder(name, max_length=512, device="cpu")`、名前は `rerank_model`）。CPU だけで動き、追加の pip パッケージは要らない。読み込むのは常駐サーバーだけで、起動のときに、埋め込みモデルの次にバックグラウンドで読み込む（Hugging Face のキャッシュを先に見て、なければダウンロードする）。読み込めないときは `stderr` に 1 行出し、60 秒は読み込み直さない（埋め込みモデルと同じ決まり、§3.9）。フックの検索（`no_model_wait`）は、まだ読み込んでいなければ待たずに並べ直しを飛ばす。MCP のツールの検索は、埋め込みモデルと同じく最大 20 秒待つ。採点は `predict(pairs, batch_size=16)`。
+     - **点**: 行ごとに、質問と、役割の接頭辞（`[user] `、`[claude 2/5] `、`[note] ` など）を除いた `content` の組をモデルに渡す。親ドキュメントの行は全文を渡さず、この検索の候補に入ったその親のチャンクを、`score` の高い順に最大 3 つ（`RERANK_DOC_CHUNKS`）それぞれ同じ形で渡し、いちばん高い点をその行の点とする（出力の本文と `id` は親のまま）。理由: モデルは先頭の 512 トークンまでしか読まないので、全文を渡すと、先頭から離れた所にある答えを読めない。質問は `rerank_query_chars`（既定 `300`）字以下ならそのまま、長ければ前の半分と後ろの半分を ` … ` でつないだもの（`rerank_query_text`）。並べる値は `rerank_alpha × モデルの点 + (1 − rerank_alpha) × score ÷ 並べ直す行の中でいちばん高い score`（`rerank_alpha` 既定 `0.6`）で、大きい順。同じなら `(timestamp_epoch, id)` の新しいほうが先。
+     - **変えないもの**: 行の `score` と `filter_score` は書き換えない。モデルの点は行の内部の値 `rerank_score` に入れる（出力には出さない）。
+     - **版**: 並べ直して順が変わったら、`version_order_enabled` が `true` のとき、手順 4 の版の並べ替えをもう一度かける（新しい版を上に戻す）。
+     - **失敗したとき**: モデルが読み込めない、まだ読み込み中、採点が例外を出す（`stderr` に `Warning: rerank skipped (...)`）、のどれでも、行の順を変えない。このとき行に `rerank_score` は付かない。
+     - そのあと、普通の行を `limit` 件に切り詰める。
+     - 理由: 埋め込みとキーワードの点は、質問と言い回しが似ているだけの記録を上に出しやすい。クロスエンコーダーは質問と記録を一緒に読むので、答えになる記録を上に出せる。作者の環境（Pro の記録 24,413 件、ラベル付きの質問 138 問）で、上位 3 件に正解が入る割合が 0.703 から 0.790 に上がった。代わりに、検索 1 回の時間が延びる（作者の環境で、候補 20 件のとき数十〜数百ミリ秒）。
+   - **5c. 答えになる記録のない事実の質問**（`evidence_gate_enabled` と `rerank_enabled` が `true` のとき） — 尋ねられた事実が保存されていないとき、話題が近いだけの記録を普通の行（答えに使う行）として出さない。
+     - **事実を尋ねる質問**（`is_fact_question(query)`）: 前後の空白を除いた質問が 1〜120 文字で、次のどれかを含む。`いつ`（`いつか`・`いつでも`・`いつも`・`いつまでも` を除く）、`誰`・`だれ`（`か`・`でも`・`も` が続くものを除く）、`どこ`（`どこか`・`どこでも`・`どこにも`・`どこも` を除く）、`どちら`、`どっち`、`いくら`（`いくらでも`・`いくらか` を除く）、`何` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳・色・語・階・台・枚・本・社）か助詞（の・を・に・で（`でも` を除く）・が・は）が続くもの、`何` のあとに（空白 1 つまでをはさんで）ASCII の英字が続くもの（`何 GB`、`何km`）、`なぜ`（`なぜか` を除く）、`どうして`（`どうしても` を除く）、`どうやって`、`なに`（`なにか`・`なにも`・`なにより` を除く）、`なん` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳）が続くもの、`どの`（前が `な` のもの（`などの`）と `どのよう` を除く）、`どれ` のあとに `が`・`を`・`に`・`で`・`は`・`です`・`くらい`・`ぐらい`・`?`・`？`・文の終わりが続くもの、文の終わりの `は`（`?`・`？` が続いてもよい）、文の終わりの `教えて`・`おしえて`（`ください`・`下さい`・`くれ`・`ほしい`・`欲しい` が続いてもよい）と `知りたい`（`です` が続いてもよい）（そのあとに `。`・`.`・`!`・`！`・`?`・`？` が続いてもよい）、文の終わりの `ましたか`・`でしたか`・`ていますか`（そのあとに `。`・`.`・`?`・`？` が続いてもよい）、英語の `who`・`when`・`where`・`which`・`what`・`why`・`how`（語の境界で、大文字と小文字を区別しない）、文の初めの `tell me`、`did`・`does`・`do`・`is`・`are`・`was`・`were`・`has`・`have` の語で始まり `?` で終わる文。正規表現は `FACT_QUESTION_RE` に 1 つにまとめる。
+     - **判定**: 事実を尋ねる質問で、`limit` 件に切り詰めたあとの普通の行のうち `rerank_score` がいちばん高い行でも下限（`evidence_floor(query, cfg)`）未満なら、根拠なしとする。下限は、質問にかなか漢字（U+3040〜30FF、U+31F0〜31FF、U+3400〜4DBF、U+4E00〜9FFF、U+F900〜FAFF、U+FF66〜FF9F）が 1 字でもあれば `evidence_min_rerank`（既定 `0.1`）、なければ `evidence_min_rerank_latin`（既定 `0.02`）。行が 1 つで並べ直しが動かなかったときは、ここでその行だけを手順 5b と同じ形で採点する。行が 2 つ以上あるのに `rerank_score` がない（並べ直しが動かなかった、または失敗した）とき、モデルがない・まだ読み込み中のとき、採点が例外を出したとき（`stderr` に `Warning: evidence check skipped (...)`）は、判定しない。
+     - **根拠なしのとき**: 上から `min(min_results, limit)` 件の普通の行を弱い候補（`_weak`）にし、根拠なしの印（`_no_evidence`）を付ける。ほかの普通の行はなくす。記録は消さない。手順 6 の補充は、その行を数に入れてから行う。出力では、`_No memories found._` の次の行に `NO_EVIDENCE_NOTE` を出す（下の「出力形式」）。
+     - **変えないもの**: 事実を尋ねる質問でないとき、`rerank_score` が 1 行でも下限以上のとき、並べ直しを使わないときは、手順 5b のまま。
+     - 理由: 並べ直しのモデルは質問と答えの組で学習しているので、依頼や感想のような会話の発言には、答えになる記録にも低い点を付ける。すべての質問を点で切ると、会話の質問の正解が上位から落ちる。事実を尋ねる質問では、答えのない質問の行の点は低く、答えのある行の点は高い。かなも漢字も含まない質問（英語）では、答えになる記録にもモデルが低めの点を付けるので、下限を別にする。作者の環境（Pro、未登録の事実を尋ねる質問 24 問）で、答えのない質問に行が出た問は 24 から 3 に減り、正解が上位 3 件に入る成績は変わらなかった。
+6. **弱い候補による最低件数の補充** — 手順 5c の後に残った結果（5c で弱い候補にした行も数える）が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 2 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。BM25 のみの行としての `0.0` ではない）と、`min_score`（手順 3）・相対カット（手順 5）で落ちた結果。手順 2 で落ちて BM25 にもヒットした行は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` と `score` は、普通の行と同じ親ドキュメントの解決（§3.11）と語彙リランクを通して §3.6 の式で計算する。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルのコサイン距離では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の行と同じく効く（弱い候補も同じ事前フィルタ済みのクエリから来る）。
    - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp_epoch, id)` の新しいほうが先）。`score` は `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
-   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5 の後の結果の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5 の後の結果と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5 の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
-   - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補は飛ばして次を見る。
+   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5c の後の結果（5c で弱い候補にした行を含む）の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5c の後の結果（5c で弱い候補にした行を含む）と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5c の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
+   - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補、content がすでに結果にある行（5c で弱い候補にした行と、足した弱い候補を含む）と完全に同じ候補は飛ばして次を見る（手順 5a と同じ考え方）。
    - 合計が `min(min_results, limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける。弱い候補は常に普通の行のすべてより後に来る。
    - 検索は、普通の行にも弱い候補にも何も書かず、どの行の TTL も変えない（§3.3／§3.4／§3.6）。
    - `min_results: 0` ではこの手順を行わない。**空のクエリ、または空白だけのクエリでも行わない**（弱い候補は足さない）：空のクエリでもベクトル検索は空文字列を埋め込んで行を返すので、中身のないクエリに補充しても雑音が増えるだけである。
-   - 弱い候補は手順 4 と 5 に関わらない（版の並べ替えで動かさず、相対カットの 1 位の値にも数えない）。
-7. 普通の行を `limit` 件に切り詰める。**何も書かない**：`access_count` を増やさず（§3.6）、`EXPIRE` もガードの書き込みもしない（検索は TTL を変えない、§3.3）。
+   - 弱い候補は手順 4・5・5a・5b に関わらない（版の並べ替えと並べ直しで動かさず、相対カットの 1 位の値にも数えない）。
+7. **何も書かない**（普通の行は手順 5b のあとで `limit` 件に切り詰めてある）：`access_count` を増やさず（§3.6）、`EXPIRE` もガードの書き込みもしない（検索は TTL を変えない、§3.3）。
 
 > **⚠️ `filter_score` で判定する理由**：最終スコアにはすでに `time_decay`（半減期 3 日）と `b_session`（別セッションは 0.6）が掛かっている。最終スコアで比べると、関連度が同じなら、トップのヒットより約 2.2 日古い記録（0.5^(2.2/3) ≈ 0.6）と、別セッションの記録はすべてカットを下回る — しかも既定の `session_id` はサーバープロセスごとの新しい UUID なので、MCP サーバーが最後に再起動する前に保存した記録はすべて別セッション扱いになる。例：現セッションの新しい記録が cos 0.86（スコア 0.602、カット 0.361）のとき、同じセッションの 3 日前の記録 cos 0.95（0.332）と、別セッションの 1 日前の記録 cos 0.99（0.330）・0.95（0.317）がすべて落ちる。Lite は 7 日のワーキングメモリなのに、最近のヒット 1 件が 2 日より古いものをすべて隠してしまう。
 
@@ -1002,6 +1019,7 @@ _If several versions of the same content appear, the one with the newest `saved`
 - `turn=` は行に `turn_id` が無ければ省略。`[doc×N]` は親ドキュメントのみ。
 - **弱い候補**：`_weak` の行は、普通の行のすべての後に、`#### Possibly related (weak matches — may be unrelated)` の見出しの下に、同じ `### …` の形で出す。見出しは弱い候補が 1 件以上あるときだけ出す。
 - **普通の行が 0 件で弱い候補があるとき**：空の結果の文面 `_No memories found._` を出し、その後に弱い候補の見出しと行を出す。この場合、版についての一文は出さない。どちらも 0 件のときは `_No memories found._` だけ。
+- **根拠なし（手順 5c）**：弱い候補に `_no_evidence` の印の行があるときは、`_No memories found._` の次の段落に `NO_EVIDENCE_NOTE`（`_(No stored record answers this question; the rows below are only related. Do not take a date, number or decision from them as the answer.)_`）を出し、その後に弱い候補の見出しと行を出す。コンテキストの大きさの上限（§3.17）で縮めるときも、この行は残す。
 - フックの `# Recalled Memory Context` の塊の中でも、同じ表示を使う（§3.17、§12）。Lite には、別に Q-A のやりとりの塊（Free の `## Previous matching Q-A exchanges`）は**ない**。ヒットはレコード 1 つか親ドキュメント全体であり、その前後の会話は `recall_thread` / `--recall-thread` で読む。
 
 ### 3.15 常駐サーバー
@@ -1143,7 +1161,7 @@ def python_cmd():
 | `len(B) > chunk_threshold` | `chunks = chunk_text(B, chunk_threshold, chunk_overlap)`（前置きのない `B` に対する Lite のチャンク分割）。親ドキュメント `doc:<id>` の `content` は `[<role>] ` + `B`。*N* 個のうち *i* 番目のチャンクの `content` は `[<role> i/N] ` + チャンク *i*。`chunk_text` が 1 つのチャンクしか返さないとき（区切りで切ったあとの残りが 20 文字より短い本文、§3.11。区切りのない本文は、閾値を少し超えるだけでも 2 つのチャンクになる）は、`[<role>] ` + そのチャンク。 |
 
 - 長さの判定には、前置きを付けた文ではなく `B` を使う。そのため同じ文は、フックから来ても MCP から来ても同じ経路をとる。
-- ガードは、保存するものを**そのやりとりの中で**ハッシュする（下記）：独立したレコードなら `mem:sha:<turn_id>:<sha1(NFKC([<role>] B))>`、親なら `docsha:<turn_id>:<sha1(NFKC([<role>] B))>`。Lite のガードと同じく、`SET NX` で取り、レコードの TTL を持つ。`turn_id` のないフックの保存は起きない（§12 は常に持つ）。**このガードの削除**：§3.5 / `delete_memories_by_session` の削除は、保存したレコードからガードのキーを計算し直す。`turn_id` を持ち、**かつ** `content` が役割の前置き（`[user` か `[claude`。つまりフックのレコード）で始まるレコードは、`mem:sha:<turn_id>:<sha1(NFKC(content))>`（親なら `docsha:<turn_id>:<sha1(NFKC(content))>`）を使う。保存した `content` は、ちょうど `[<role>] B` である。ほかのレコードは §3.8 のキーを使う。（自分の文が `[user` で始まり、`turn_id` を渡す MCP の保存は、ここではフックのレコードとして読まれる。削除はそのガードを外し、ガードは保存の TTL で消える。そのため、同じ文を 7 日後にまた保存できるようになるだけである。）チャンクの埋め込みは、ほかの保存された `content` と同じく、前置きを付けたチャンクの文から作る（`"passage: " + content`）。
+- ガードは、保存するものを**そのやりとりの中で**ハッシュする（下記）：独立したレコードなら `mem:sha:<turn_id>:<sha1(NFKC([<role>] B))>`、親なら `docsha:<turn_id>:<sha1(NFKC([<role>] B))>`。Lite のガードと同じく、`SET NX` で取り、レコードの TTL を持つ。`turn_id` のないフックの保存は起きない（§12 は常に持つ）。**このガードの削除**：§3.5 / `delete_memories_by_session` の削除は、保存したレコードからガードの**候補**を計算し直す：`mem:sha:<sha1(NFKC(content))>` と、レコードに `turn_id` があれば `mem:sha:<turn_id>:<sha1(NFKC(content))>`（親なら `docsha:` の 2 つ）。フックのレコードの `content` は、ちょうど `[<role>] B` である。候補ごとに、`GET` の値が消すレコードの ID と一致するときだけ、1 つの Lua スクリプトで消す（§3.5）。理由: 保存した `content` からは、どちらのガードで保存したかが分からない。役割なしの保存（MCP の `save_memory`）でも、文が `[user] ` で始まり `turn_id` を持つことがあり、そのガードは `mem:sha:<sha1>` である。前置きから推し量ると、削除がそのガードを外し損ね、同じ文を保存すると、ガードが失効するまで `duplicate` になる。同じ文と `turn_id` で MCP とフックが両方保存したときは、2 つのガードの値はそれぞれのレコードの ID なので、一方を消しても他方のガードとその TTL は残る。チャンクの埋め込みは、ほかの保存された `content` と同じく、前置きを付けたチャンクの文から作る（`"passage: " + content`）。
 - 閉じ括弧の後には空白を 1 つ置く。親ドキュメントは、この前置きを除けば「verbatim」である。
 - `agent_name` = `"claude-code"`、`session_id` = フックの入力にある Claude Code の `session_id`（空ならサーバーの既定：サーバーのプロセスの `N3MC_SESSION_ID`、なければサーバーが起動のときに作る UUIDv4）、`turn_id` = そのやりとりの `turn_id`（§12）。
 - **索引用の文に前置きは入れない**：各レコードの `content_fts` と `content_ngram` は、前置きを付ける前の `B`（チャンクならチャンク *i*）から作る（§3.7「索引用の文」）。
@@ -1201,7 +1219,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 | `search_memory` | `query: string, limit?: int, session_id?: string, since?: string, until?: string` (§4.3.1) | ハイブリッド（ベクトル + BM25）検索、時間減衰＋保存した importance ＋ `b_session` ランキング、語彙リランク。チャンクヒットは親ドキュメントに折りたたまれ全文 verbatim で返る（[§3.11](#311-全文再現親ドキュメントチャンクパターン)）。結果は [§3.14](#314-検索結果の整形) の通りに整形・表示される（ベクトル下限、新しい版を先頭へ、相対カット、`saved=` 時刻）。**下限を通った行が `min_results`（既定 3）件に満たないときは、落ちた行のうち近いものを `#### Possibly related (weak matches — may be unrelated)` の下に足す。ツールの説明では LLM に「弱い候補は関連度の下限を通っておらず、関係がないことが多い。質問に実際に関係があるときだけ使い、関係がなければ無視して触れない」と伝える。**`session_id` 引数は **Pro と同じ b_session ランキング**（match=1.0 / mismatch=0.6）に直接作用し、同一 `session_id` で保存されたメモリを上位に押し上げる。省略時はサーバー既定（`N3MC_SESSION_ID` 環境変数 → プロセス起動時 UUIDv4）が effective_session として使われる。markdown を返す。 |
 | `save_memory`   | `content: string, agent_name?: string, owner_id?: string, importance?: number, session_id?: string, turn_id?: string` (§4.3.1) | 本文長 ≤ `chunk_threshold` なら完全一致の重複判定のみ（§3.8）を行った後、HSET + EXPIRE し `{"status": "saved", "saved": true, "id": "...", "ttl_seconds": ...}` を返す。超過なら**親ドキュメント**を `doc:<id>` に verbatim 保存し、スライディングウィンドウでチャンク化した `mem:<id>` を並列登録、`{"status": "saved", "saved": true, "parent_id": "...", "chunks": N, "saved_count": N, "ids": [...], "ttl_seconds": ...}` を返す。`owner_id` を指定した場合、サーバー設定と不一致なら `{"status":"error","saved":false,"reason":"owner_id mismatch"}` を返す。`importance` は 0.5〜2.0 の範囲でクランプされ、保存時スコア重みに反映される。数値でない値（`NaN` を含む。例：文字列 `"nan"`）は `{"saved": false, "status": "error", "reason": "importance must be numeric (got <value>)"}` を返し、何も保存しない（そうしないと `NaN` がクランプを素通りし、最大の重要度 `2.0` として保存される）。`session_id` 省略時はサーバー既定（`N3MC_SESSION_ID` 環境変数、なければプロセス起動時の UUIDv4）が write-time tag として使われる（`delete_memories_by_session` のフィルタキー、および後続 `search_memory` の `b_session` マッチ対象）。 |
 | `list_memories` | `limit?: int (既定 20)`                   | 親ドキュメントと独立メモリを新しい順で並べた markdown。`limit` がない、空、または 0 のときは 20、それ以外の 1 未満の値は 1 として扱う（負の値で一覧の末尾から行を削ってはならない。§5 (4)）。親は `[doc×N]` タグ付き。チャンクは隠蔽（FT.SEARCH `*` クエリ後に Python 側で `parent_id` 空文字列フィルタ、§3.12 参照）。**索引をページ単位で読む**：新しい順（`timestamp_epoch` の降順）に 200 件ずつ（`LIMIT <offset> 200`）取り出し、このオーナーの独立メモリが `limit` 件集まるか索引が尽きるまでページを進める。（`max(limit × 5, 200)` 行を 1 回だけ読むのでは足りない。260 チャンクの文書のあとではその塊がチャンクだけになり、その直前に保存した独立メモリが一覧に出ない。） |
-| `delete_memory` | `id: string`                              | 設定の `owner_id` のレコードに限る（別のオーナーの ID → `{"status":"not_found","id":...}`）。**ID は前置きなし（`<uuid>`、`search_memory` / `list_memories` の表示どおり）でも、先頭に `doc:` か `mem:` を 1 つ付けてもよい。そうした前置きを 1 つだけ先に外し（§3.12 の「前置きのない UUID にそろえる」）、応答の `id` は前置きのない UUID にする。** ID が親（`doc:<uuid>` が存在する）なら親＋`docsha:`＋その `chunk_ids` に列挙された全チャンクを連鎖削除（§3.11）。それ以外は `mem:<uuid>` を消し、独立したレコード（`parent_id` なし）ならガードの値がこの ID のときだけ `mem:sha:<sha1>` も消す。アトミックに行う（§3.5「削除のセマンティクス」）。成功の応答は、親なら `{"status": "deleted", "id": "<uuid>", "chunks_deleted": N}`、それ以外は `{"status": "deleted", "id": "<uuid>"}` である（1.x と同じ）。 |
+| `delete_memory` | `id: string`                              | 設定の `owner_id` のレコードに限る（別のオーナーの ID → `{"status":"not_found","id":...}`）。**ID は前置きなし（`<uuid>`、`search_memory` / `list_memories` の表示どおり）でも、先頭に `doc:` か `mem:` を 1 つ付けてもよい。そうした前置きを 1 つだけ先に外し（§3.12 の「前置きのない UUID にそろえる」）、応答の `id` は前置きのない UUID にする。** ID が親（`doc:<uuid>` が存在する）なら親＋`docsha:`＋その `chunk_ids` に列挙された全チャンクを連鎖削除（§3.11）。それ以外は `mem:<uuid>` を消し、独立したレコード（`parent_id` なし）ならガードの候補（`mem:sha:<sha1>` と、`turn_id` があれば `mem:sha:<turn_id>:<sha1>`、§3.16）のうち値がこの ID のものも消す。アトミックに行う（§3.5「削除のセマンティクス」）。成功の応答は、親なら `{"status": "deleted", "id": "<uuid>", "chunks_deleted": N}`、それ以外は `{"status": "deleted", "id": "<uuid>"}` である（1.x と同じ）。 |
 | `delete_memories_by_session` | `session_id: string`         | 指定 `session_id` に紐づく独立メモリ・親ドキュメント・子チャンク・sha ガードを、設定 `owner_id` のレコードに限定して一括削除。応答は `{"status":"deleted", "session_id": ..., "documents_deleted": D, "chunks_deleted": C, "singles_deleted": S, "deleted": D+C+S}`。ヒットゼロのときは `{"status":"not_found", "session_id": ..., "deleted": 0}`（再呼び出しは安全な no-op）。**不可逆操作のため呼び出し前に `session_id` をユーザーに確認すること。** Lite 専用（[§10 Test 6](#10-自律評価evidence-report) 参照）。 |
 | `repair_memory` | —                                         | `ensure_index()` と、欠けているベクトルの付け足し（1 回の呼び出しで最大 200 件）。[§3.10](#310-修復) 参照。 |
 
@@ -1945,6 +1963,14 @@ _SOFT_BREAKS = (
   "lexical_rerank_enabled":   true,
   "rerank_weight":            0.3,
   "rerank_phrase_weight":     0.2,
+  "rerank_enabled":           true,
+  "rerank_model":             "hotchpotch/japanese-reranker-xsmall-v2",
+  "rerank_alpha":             0.6,
+  "rerank_query_chars":       300,
+  "rerank_candidates":        20,
+  "evidence_gate_enabled":    true,
+  "evidence_min_rerank":      0.1,
+  "evidence_min_rerank_latin": 0.02,
   "b_session_match":          1.0,
   "b_session_mismatch":       0.6,
   "skip_code_blocks":         false,
@@ -1956,7 +1982,7 @@ _SOFT_BREAKS = (
 }
 ```
 
-1.x の版の既存の `config.json` には最後の 3 つのキーがない。次の起動でこれらが既定値で補われる（下の「欠損フィールド」の決まり）。
+1.x の版の既存の `config.json` には最後の 3 つのキーがない。`rerank_enabled` から `evidence_min_rerank_latin` までの 8 つは、2.1.0 までの `config.json` にない。どちらも次の起動で既定値で補われる（下の「欠損フィールド」の決まり）。
 
 - `redis_url` — 接続 URL。環境変数 `N3MC_REDIS_URL` がこのフィールドより優先。
 - `ttl_seconds` — 新規メモリと sha ガードに適用する TTL（既定 7 日）。下げるのは問題ないが、1 週間を大きく超える値に上げると Lite の目的が崩れる。
@@ -1970,6 +1996,8 @@ _SOFT_BREAKS = (
 - `chunk_threshold` / `chunk_overlap` — スライディングウィンドウのサイズとオーバーラップ（既定 400 / 100 文字）。本文長がこの閾値を超えた場合に親ドキュメント＋チャンク化（[§3.11](#311-全文再現親ドキュメントチャンクパターン)）に入る。
 - `access_count_enabled`、`access_count_weight`、`access_count_max_boost`、`ttl_refresh_top_k`、`ttl_refresh_on_search` は設定の項目ではない：検索はレコードに何も書かない（[§3.6](#36-ランキング式)）。今ある `config.json` に残った値は、`config_type` の通知を出さずに無視する（消さなくてよい）。
 - `lexical_rerank_enabled` / `rerank_weight` / `rerank_phrase_weight` — 融合スコア後の軽量語彙リランカー（[§3.6](#36-ランキング式)）。`false` で融合スコアをそのまま使う。
+- `rerank_enabled` / `rerank_model` / `rerank_alpha` / `rerank_query_chars` / `rerank_candidates` — CPU のクロスエンコーダーで上位の結果を並べ直す処理（[§3.14](#314-検索結果の整形) の手順 5b）。`false` で並べ直さず、モデルも読み込まない。語彙リランカー（`lexical_rerank_enabled`）とは別のもので、両方が動く。
+- `evidence_gate_enabled` / `evidence_min_rerank` / `evidence_min_rerank_latin` — 答えになる記録のない事実の質問で、行を普通の行として出さない処理（[§3.14](#314-検索結果の整形) の手順 5c）。下限は、かなか漢字を含む質問が `evidence_min_rerank`、含まない質問が `evidence_min_rerank_latin`。どちらも `hotchpotch/japanese-reranker-xsmall-v2` で測った値で、`rerank_model` を替えたら測り直す。`rerank_enabled` が `false` のときは働かない。
 - `b_session_match` / `b_session_mismatch` — ランキング式の `b_session` 係数（[§3.6](#36-ランキング式)）。検索リクエストの `effective_session`（呼び出し時引数 → `N3MC_SESSION_ID` 環境変数 → プロセス起動時 UUID）と行の保存時 `session_id` を比較し、一致なら `b_session_match`（既定 `1.0`）、それ以外なら `b_session_mismatch`（既定 `0.6`）を最終スコアに乗算する。両方を `1.0` に設定すれば実質無効化（全行対称）。
 - `skip_code_blocks` — `true` のとき `save_memory` はトリプルバッククォートフェンス（```` ``` ````）を含む本文を拒否し、`{"status": "skipped_code", "saved": false}` を返す。既定は `false`（FastAPI 時代の N3MemoryCore に倣い「コードをメモリに入れたくない」ユーザー向けのオプトイン）。ヒューリスティックはフェンス記号のみ — 散文とコード混在でも一括拒否である。`false` のときは、コードブロックを `[code omitted]` に置き換えて保存する（§3.13）。LLM は §5 の指示で、`skipped_code` を受けた同一ペイロードを再送せず、代わりにコードの要約散文を保存するよう誘導される。
 - `server_port` — 常駐サーバーのポート（既定 `18524`、§3.15）。Free は 18520、Pro は 18521、PostgreSQL 版は 18522、Ollama 版は 18523 を使う。1 台の PC では、N3MC の製品ごとに自分のポートを持たせる（§14）。
@@ -1998,9 +2026,11 @@ _SOFT_BREAKS = (
 | `chunk_threshold` | 整数 | ≥ 50 |
 | `chunk_overlap` | 整数 | ≥ 0 かつ < `chunk_threshold`（`chunk_threshold` を確認したあとの有効な値）。設定値 — キーがないか拒否されたときは既定の 100 — が `chunk_threshold` 未満でなければ、`chunk_threshold // 4` を使う（`chunk_threshold` だけを 100 以下に下げても保存が壊れてはならない）。確かめて知らせるのは、利用者が書いたキーだけである。`chunk_overlap` がないときは、有効な値（この場合は `chunk_threshold // 4`）でファイルを補う。そうしないと、次の起動で、利用者が書いていない `chunk_overlap` を知らせてしまう |
 | `version_min_chars`, `min_results` | 整数 | ≥ 0 |
+| `rerank_query_chars` | 整数 | 20〜2000 |
+| `rerank_candidates` | 整数 | 2〜100 |
 | `half_life_days` | 数値 | > 0 |
 | `bm25_min_threshold`, `rerank_weight`, `rerank_phrase_weight` | 数値 | ≥ 0 |
-| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus` | 数値 | 0〜1 |
+| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus`, `rerank_alpha`, `evidence_min_rerank`, `evidence_min_rerank_latin` | 数値 | 0〜1 |
 | `server_port` | 整数 | 1〜65535 |
 | `context_max_chars` | 整数 | 2000〜10000 |
 | `bind_host` | 文字列 | 何でもよい（`127.0.0.1` 以外の値は警告を出す、§3.15） |
@@ -2290,6 +2320,7 @@ $env:N3MC_REDIS_TEST_URL = "redis://localhost:6390/0"; pytest tests/ -q
 - `HOME` と `USERPROFILE` を一時フォルダにする。そのため `--init`、プラグインの許可スクリプト、`~/.claude.json` の確認は一時ファイルを読み書きする。**本物の `~/.claude/settings.json` は決して読み書きしない。**
 - テストが自分のポートで自分のサーバーを起動するとき以外は、`_request_shutdown` と HTTP の送り手（`_post`、`_get`）を偽物に差し替える（HTTP の層のテストは、`Host: 127.0.0.1:<port>` を付けて FastAPI の `TestClient` を使う）。
 - テストが起動したサーバーは、テストが終わる前にすべて止める（自分のポートへの `/shutdown` で）。
+- **並べ直しのモデルを読み込ませない**：偽の埋め込みを使うテストでは、`processor.get_reranker` を `None` を返す偽物に、`processor.start_rerank_background_load` を何もしない偽物に差し替える（§3.14 の手順 5b と 5c は動かない）。並べ直しを確かめるテストだけが、自分の偽のモデル（`predict(pairs, batch_size=16)` が文ごとに決めた点を返す）を渡す。テストが約 150 MB のモデルを取りに行くことはない。
 
 `monkeypatch.setattr` / `monkeypatch.setenv` を使い、テストの終わりに pytest に元に戻させる。テストの中で **`monkeypatch.undo()` を決して呼ばない**：テストの途中で本物のパスが戻り、その後の書き込みが本物のデータフォルダに行く。
 
@@ -2313,7 +2344,8 @@ n3mcmcp-lite/
     ├── test_cli.py          # Layer 7: CLI commands
     ├── test_mcp_client.py   # Layer 8: MCP thin client
     ├── test_context_limit.py # Layer 9: context size limit
-    └── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
+    ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
+    └── test_rerank.py       # Layer 11: cross-encoder rerank, no-evidence judgement, identical content (fake model)
 ```
 
 **Layer 3**：ツールのハンドラは `tools.py` にあり（常駐サーバーの中で `/tools/<name>` のハンドラとして呼ばれる）、テストはその文を確かめる。
@@ -2402,6 +2434,7 @@ n3mcmcp-lite/
 | `TestAccessCountNoGhost`（*Redis*） | 検索の途中で失効したか削除されたレコードは作り直されない：キーが 1 つも残らない（TTL のないハッシュも、`mem:sha:` / `docsha:` ガードも残らない） |
 | `TestRecallOrphanChunks`（*Redis*） | 親があるとき、`recall_thread` は親を 1 回だけ出し（`[doc×N]`、全文）、チャンクは出さない。`doc:<id>` を消したあとは、`not_found` ではなく、その turn の各チャンクをチャンクの本文で出す |
 | `TestRecallThreadSessions`（*Redis*） | セッション SA のターン A、セッション SB の発言、ターン A の応答の順に保存すると、`recall_thread(A, before=0, after=0)` は A の 2 行だけを返す。`before=1, after=1` の前後も SA の行だけ。同じ `turn_id` を 2 つのセッションに保存すると、両方の `session_ids` を持つ `ambiguous` を返し（ツール経由でも）、`session_id` を渡すとそのセッションの行だけ。そのターンのない `session_id` では行なし。親への折りたたみ、孤立チャンク、`not_found` は従来どおり |
+| `TestResaveAfterDeleteLiteralPrefix`（*Redis*） | 役割なしで `turn_id` `manual` と文 `[user] literal note`（短文）、`[user] literal long ` + `abc ` × 120（親）を保存し、`delete_memory` と `delete_memories_by_session` で消すと、同じ文の再保存は `saved`。同じ文と `turn_id` を MCP（役割なし）とフック（役割あり）の両方で保存したとき、どちらか一方を消しても、もう一方のガードは値とその TTL のまま残る（短文と親の両方） |
 | `TestParentDeleteTouchesOnlyItsKeys`（*Redis*） | DB にほかの鍵（たとえば `__n3mc_none__`、`other:data`）があるとき、親の `delete_memory` と `delete_memories_by_session` は、親とそのチャンクと自分の `docsha:` ガードだけを消し、ほかの鍵はすべて残す。別の ID を持つガードは残す。独立したレコードのガードは、従来どおり一緒に消す |
 | `TestDeleteIdPrefix`（*Redis*） | `doc:<uuid>` を渡した `delete_memory` は、前置きのない親の ID と同じく連鎖削除する。`mem:<uuid>` は単独レコードとそのガードを消す。応答の `id` は前置きのない UUID。`doc:doc:<uuid>`（前置き 2 つ）は `not_found` |
 | `TestNudgeOnErrors` | 数値でない `importance` の JSON、読めない `since` の `Error:`、予期しない例外、`search_memory` のバックエンドエラーが、どれもエラーの文で始まり、リマインダで終わる。予期しない例外は、ちょうど `Error: <メッセージ>` + リマインダになる（1.x と同じく、例外の型名を付けない） |
@@ -2505,6 +2538,21 @@ n3mcmcp-lite/
 | `TestSeparateNames` | 既定のポート 18524、データフォルダ `~/.n3mc-workingmemory`、ルールファイル `n3mc-lite-behavior.md`、PID ファイル `n3mc-lite.pid`、コマンド `n3mc-lite*` — どれも Free のもの（`18520`、`~/.n3mc`、`n3mc-behavior.md`、`n3mc*`）や Pro のもの（`18521`）と同じでない |
 | `TestRulesFile` | ルールファイルは、`python -m n3mc_mcp.cli` の形か、`--uvx` 付きなら `uvx` の形で、テンプレートから書く。もう一方の形のテンプレートと同じファイルは置き換える（バックアップ付き）。手で直したファイルは置き換えず、`rules_md_edited:<hash>` を出す。1 行目は `<!-- n3mc-lite-behavior v1 -->` |
 
+### Layer 11: `tests/test_rerank.py`（モデル不要）
+
+偽の並べ直しのモデル（文ごとに決めた点を返す `predict`）を使う。`TestSearch` だけがテスト用の Redis を使う。
+
+| テストクラス | テスト内容 |
+|---|---|
+| `TestHelpers` | 長い質問は前と後ろの半分を ` … ` でつなぐ。役割の接頭辞（`[user] `、`[claude 2/5] `、`[note] `）を除く。事実を尋ねる質問（`いつ`・`誰`・`どこ`・`いくら`・`何日`・`どれ`・文の終わりの `は`・`何 GB`・`なぜ`・`どうやって`・文の終わりの `教えて` / `知りたい` / `ましたか`・英語の `when` / `how much` / `why` / `tell me` / `Did …?`）を見分け、不定の語（`いつか`・`誰でも`・`どこか`・`何か`・`なぜか`・`どうしても`）、作業の依頼（`これを直してください`・`Can you fix this?`）、文の終わりでない `教えて`、空の質問、121 文字以上の質問は事実の質問としない。下限はかなか漢字があれば 0.1、なければ 0.02 |
+| `TestConfig` | 既定値（`rerank_enabled` true、`evidence_gate_enabled` true、`rerank_alpha` 0.6、`rerank_query_chars` 300、`rerank_candidates` 20、`evidence_min_rerank` 0.1、`evidence_min_rerank_latin` 0.02）。範囲外や型の違う値は既定値を使い、`config_type` の通知に項目名が出る |
+| `TestCrossRerank` | モデルの点の高い行が上に来る。モデルには役割の接頭辞を除いた文が渡る。`score` と `filter_score` は変わらず、`rerank_score` に点が入る。`rerank_alpha` 0 では元の順。モデルの点も `filter_score` も同じ 2 行では、`score` の高い行（新しい記録）が先。並べ直すのは上から `rerank_candidates` 件だけ。モデルがないときと採点の例外では行をそのまま返し（例外では stderr に `rerank skipped`）、`rerank_score` は付かない。`rerank_enabled: false` ではモデルを呼ばない。フックの検索の `no_model_wait` がモデルの取得に渡る |
+| `TestNoEvidence` | どの行の点も下限未満の事実の質問は根拠なし。1 行でも下限以上なら根拠あり。英語の質問は 0.02 を下限にする。事実の質問でないときは判定しない。行が 1 つなら、そこで採点する。モデルがないときは判定しない。`evidence_gate_enabled: false`、`rerank_enabled: false` では判定しない |
+| `TestCollapse` | 同じ content の行は、いちばん上の位置に 1 行だけ残る。順位の値（`score`、`filter_score`、`_version_group`）はその位置の行のもので、`id`・`session_id`・`agent_name`・`turn_id` は新しい記録のもの。その位置の行にない順位の値は持たない |
+| `TestRender` | 根拠なしの弱い候補があると、`_No memories found._` の次に `NO_EVIDENCE_NOTE` が出て、版についての一文は出ない。印のない弱い候補だけのときは出ない |
+| `TestSearch`（*Redis*） | `Database.search` を通して：モデルの点で答えの行が 1 位に上がる。答えのない事実の質問では普通の行がなくなり、弱い候補に根拠なしの印が付く。答えのある事実の質問と依頼の質問では普通の行が残る。別の往復で保存した同じ発言は、結果に 1 行だけ出て、新しい記録の `id` を持つ |
+| `TestParentEvidenceInChunks`（*Redis*） | 先頭の 500 字だけを読む偽のモデルで：答えの 1 文を先頭・中央・末尾に置いた長い資料（6 チャンク）と短い記録 4 件を保存し、資料についての事実の質問では、その親が普通の行の 1 位に 1 回だけ出て、本文は親の全文。短い記録の答えの質問 3 問は答えの行が 1 位、答えのない質問 3 問は普通の行なし。行が親 1 つだけのときもチャンクで採点する。モデルに渡すのは親ごとに最大 `RERANK_DOC_CHUNKS`（3）のチャンク |
+
 ### 安全なインポートパス: `test_safe_path.py`（モデル不要）
 
 プロセスを起動するテストは、どれも一時的なデータフォルダと一時的なホームフォルダを渡す。
@@ -2572,7 +2620,7 @@ pytest tests/ -v -k "not TestEmbedding"
 
 6. **session_id 一括削除テスト（`delete_memories_by_session`）**: 不要になったプロジェクト／タスクのワーキングメモリを TTL を待たずに整理できることを確認せよ。
    1. 一意な `session_id`（例: `eval-cleanup-YYYY-MM-DD`）を決め、その session_id を渡しながら **複数の異なる形態**のレコードを `save_memory` する：
-      - 短い single レコード（例: `はい` / `ok` などの 2〜10 文字）
+      - 短い single レコード（例: `了解です` / `noted` などの 2〜10 文字。項目 5 で保存した文と同じ文は完全一致の重複として断られるので、別の文にする）
       - 中程度の single レコード（数十〜数百字の事実 1 件）
       - **`chunk_threshold`（既定 400）字を超える長文**（→ サーバが親ドキュメント `doc:<uuid>` ＋複数チャンクに自動分解する）
    2. 削除前に `search_memory(query=..., session_id=<対象 session_id>)` で該当レコードがヒットすること、`list_memories` で `[doc×N]` タグ付き親ドキュメントが見えていることを確認する。
@@ -3019,9 +3067,9 @@ Lite は、N3MC-Free、N3MC-Pro、MCP の Pro / PostgreSQL / Ollama 版と同じ
 
 ## 付録 A：オプション拡張（本 Lite 版には含めない）
 
-Lite 版は §3.6 に記載したハイブリッド + 時間減衰ランカーで意図的に止めている。以下の拡張は **出荷仕様には含まれない** — 将来ユーザーや AI が「試してみたい」となった時に迷わないよう、拡張余地の見取り図として記す。いずれも Lite 版が正しく動作するために必須ではなく、各々が「精度 vs レイテンシ」のトレードである。
+Lite 版は §3.6 に記載したハイブリッド + 時間減衰ランカーと、§3.14 の手順 5b の小さなクロスエンコーダー（CPU、約 150 MB）で止めている。以下の拡張は **出荷仕様には含まれない** — 将来ユーザーや AI が「試してみたい」となった時に迷わないよう、拡張余地の見取り図として記す。いずれも Lite 版が正しく動作するために必須ではなく、各々が「精度 vs レイテンシ」のトレードである。
 
-- **クロスエンコーダ・リランカー** — `hybrid_search` が返した上位 N 候補を、小型のクロスエンコーダ（例: `cross-encoder/ms-marco-MiniLM-L-12-v2`、~130 MB / `BAAI/bge-reranker-base`、~278 MB）で再ランキングする。現代的なノート PC で `search_memory` 1 回あたり **+100〜300 ms の CPU レイテンシ**（上位 50 件リランク）を加え、言い換えの多いクエリで概ね **精度 +1 ポイント** を得る見立て。差し込み位置は `processor.hybrid_search` の融合スコアソート後、`min_score` フィルタの前。リランカー無効時には従来スコアを素通しできるよう既定フォールバックを残すこと。なお本版には軽量な語彙リランカーが既にデフォルト有効で組み込まれており（`lexical_rerank_enabled` [§6](#6-設定)）、クロスエンコーダはその上位互換として差し替える形になる。
+- **大きなクロスエンコーダーや LLM による再順位付け** — 手順 5b のモデル（`hotchpotch/japanese-reranker-xsmall-v2`）より大きなモデル（例: `BAAI/bge-reranker-base`、~278 MB、`hotchpotch/japanese-reranker-small-v2`）や、LLM で候補を読み直す。精度は上がりうるが、検索 1 回の CPU の時間が大きく延びる。`hotchpotch/japanese-reranker-small-v2` は、作者の環境で xsmall より約 2 倍遅く、上位 3 件の成績も低かった。`rerank_model` を替えるだけで試せるが、`evidence_min_rerank` と `evidence_min_rerank_latin`（手順 5c）はモデルごとに測り直す。
 - **HyDE（Hypothetical Document Embeddings）** — ユーザーのクエリを埋め込む前に、小型 LLM で「仮の回答」を合成し、その回答をクエリの代わりに（または併用で）埋め込む。クエリが短く曖昧で、記憶側が長く具体的な場合に効く。検索ごとに LLM ホップが入るため、「外部 API コール無し」を謳う Lite 版とは相性が悪い — ローカル LLM が既に利用可能な場合に限り選択肢となる。
 - **日本語形態素解析** — 本版はすでに [§3.7](#37-トークナイズと句読点処理) の通り CJK バイグラム展開で日本語・中国語 BM25 を補強している。さらに精度を求めるなら保存時に形態素解析器で本文（`content`）を事前分割する — 候補は `fugashi` + `unidic-lite`（MeCab ベース、~50 MB）、`SudachiPy` + `sudachidict-core`（~70 MB、A/B/C 三段の分割粒度）、バイナリ依存を避けたいなら純 Python の `Janome` — 表層形をスペース結合したものを並列 `text_tokens` TEXT フィールドに格納し、BM25 検索はこのフィールドを参照する。ベクトル検索側は影響なし（e5 埋め込みモデルは日本語を直接扱える）、表示用の本文（`content`）はそのまま保持する。見込みコストは `save_memory` 1 回あたり +5〜20 ms、バイグラム展開との差分は語境界の厳密性で、複合語・派生形の識別で差が出る。
 
@@ -3163,24 +3211,35 @@ Evidence Report が緑になったら、フェーズ 4（品質レビュー）�
 > - 常駐サーバーはコードが変わると自分で置き換わります（`code_version`）。そのため、利用者が使うときと同じ状態でサーバーをレビューできます。
 > - 新しいセッションでは、記憶の検索が実装中に保存したメモを返すことがあります。これは想定どおりです。レビューは、コード、この指示書、実際に実行したコマンドの結果にもとづいて行ってください。
 
-モデルを **Opus** に切り替え、以下を貼り付けてください。
+モデルを **Opus** に切り替え、以下の ① を貼り付けてください。
 
+①
 ```
 n3mcmcp-lite をレビューしてください。必要に応じて修正してください。
 
 n3mcmcp-lite は記憶装置（Claude Code にはフック、ほかのアプリには MCP）として、また RAG として 10 点満点で何点ですか？
 記憶装置としての評価（保存・7 日 TTL・重複排除・親ドキュメント verbatim 契約）と
-RAG としての評価（ハイブリッド検索・CJK バイグラム・軽量リランカー・時間減衰・
+RAG としての評価（ハイブリッド検索・CJK バイグラム・軽量リランカー・クロスエンコーダー・時間減衰・
 自動 importance）を分けて、スコアカードを生成してください。
+```
+
+① が終わったら、同じセッションで続けて ② を貼り付けてください。
+
+②
+```
+N3MemoryCoreで、質問された事実が未登録のときに、関連するだけの記録を回答根拠として提示するケースを減らしてください。
+CPUのみで。既存のCLI・フックの互換性と、正解が上位3件に入る成績を維持してください。
+実装方法は任せます。修正前後で誤提示件数、上位3件の成績、検索時間を示してください。
 ```
 
 Opus が実際に CLI のコマンド（とテスト用フォルダでの MCP の薄いクライアント）を動かし、**記憶装置**（保存・TTL・重複排除・親ドキュメント）と **RAG**（検索精度・ランキング・ノイズ耐性）の 2 軸でスコアカードを生成します。
 
-> **注意**：MCP Lite 版は軽量リランカーと CJK バイグラムを標準搭載しているため Free 版より RAG 側の天井は少し高いですが、それでも以下が未実装で **RAG 側は 8 点を超えることはまずありません：**
+> **注意**：記憶装置としては高評価が期待できます。RAG 側は改善が進んでいますが、以下はまだ未実装です。**RAG の点数に関わらず、改善を依頼してください：**
 > - 形態素解析（MeCab / SudachiPy 等）による語境界の厳密化（付録 A）
-> - クロスエンコーダによる本格的リランキング（付録 A）
 > - 言語特化 embedding モデル（`multilingual-e5-large` 等）への切り替え
 > - HyDE などクエリ拡張技法（付録 A）
+>
+> 検索結果の再順位付けは、軽量の語彙リランカー（§3.6）と、CPU で動く小さなクロスエンコーダー（§3.14 の手順 5b）だけが入っています。大きなモデルや LLM による再順位付けは入っていません（付録 A）。
 >
 > 甘い採点は改善機会を失わせるため、厳格に評価してください。**スコアに関わらず、Opus に何が足りないかを具体的に指摘してもらい、改善点を必ず相談してください。**
 

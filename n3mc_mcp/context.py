@@ -9,6 +9,8 @@ NO_MEMORIES = "_No memories found._"
 VERSION_LINE = ("_If several versions of the same content appear, the one with the newest `saved` time is "
                 "the current one._")
 WEAK_HEADING = "#### Possibly related (weak matches — may be unrelated)"
+NO_EVIDENCE_NOTE = ("_(No stored record answers this question; the rows below are only related. Do not take a "
+                    "date, number or decision from them as the answer.)_")
 CUT_LINE = "_(cut here to keep this block within the context limit.)_"
 HIT_SEP = "\n\n---\n\n"
 NOTICE_PREFIX = "> ⚠️ N3MC notice: "
@@ -52,7 +54,7 @@ def notice_lines(notices) -> list:
     return [NOTICE_PREFIX + n for n in notices or []]
 
 
-def _assemble(head, notices, normal, omitted, weak, tail):
+def _assemble(head, notices, normal, omitted, weak, tail, no_evidence=False):
     parts = list(notice_lines(notices))
     if normal:
         parts.append(VERSION_LINE)
@@ -61,6 +63,8 @@ def _assemble(head, notices, normal, omitted, weak, tail):
             parts.append(omitted_line(omitted))
     else:
         parts.append(NO_MEMORIES)
+        if no_evidence:
+            parts.append(NO_EVIDENCE_NOTE)
     if weak:
         parts.append(WEAK_HEADING + "\n\n" + HIT_SEP.join(weak))
     return head + "\n\n".join(parts) + tail
@@ -70,7 +74,8 @@ def render_search(normal_rows, weak_rows, notices=(), head="", tail="", max_char
     """The search text of §3.14 (with head and tail), shrunk to max_chars as §3.17 says."""
     normal = [render_hit(r) for r in normal_rows]
     weak = [render_hit(r) for r in weak_rows]
-    out = _assemble(head, notices, normal, 0, weak, tail)
+    ne = not normal_rows and any(r.get("_no_evidence") for r in weak_rows)
+    out = _assemble(head, notices, normal, 0, weak, tail, ne)
     if fits(out, max_chars):
         return out
     kept = list(normal)
@@ -78,10 +83,10 @@ def render_search(normal_rows, weak_rows, notices=(), head="", tail="", max_char
     while len(kept) > 3:
         kept.pop()
         omitted += 1
-        out = _assemble(head, notices, kept, omitted, weak, tail)
+        out = _assemble(head, notices, kept, omitted, weak, tail, ne)
         if fits(out, max_chars):
             return out
-    body = _assemble(head, notices, kept, omitted, weak, "").rstrip()
+    body = _assemble(head, notices, kept, omitted, weak, "", ne).rstrip()
     suffix = "\n\n" + CUT_LINE + tail
     lo, hi = 0, len(body)
     best = 0
