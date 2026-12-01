@@ -62,6 +62,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   records that are only related are presented as the basis for an answer.
 - The steps for a Python that the AI client cannot see yet also say to close every
   AI client and to quit Claude from the "^" at the right end of the taskbar.
+- Redis is published on 127.0.0.1 only. Setup step 3 checks an existing
+  `redis-stack` with `docker port redis-stack`: a container that listens on
+  `0.0.0.0` / `[::]` or on another port (such as RedisInsight's 8001) is
+  reported to the user and recreated only with their consent. The Quick Start
+  says not to use the `redis/redis-stack` image or `-p 6379:6379 -p 8001:8001`.
 
 ## [2.1.0] — 2026-11-27
 

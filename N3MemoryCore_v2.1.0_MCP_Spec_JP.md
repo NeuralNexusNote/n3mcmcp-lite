@@ -136,6 +136,8 @@ docker start redis-stack
 ```
 初回作成後は `docker run` を再実行すると `Conflict. The container name "/redis-stack" is already in use` になるので、以降は `docker start` を使用。
 
+この `docker run` の行は、書いてあるとおりに使う。Redis の公式の案内にある `docker run -d --name redis-stack -p 6379:6379 -p 8001:8001 redis/redis-stack:latest` は使わない。アドレスを書かない `-p` は、Docker がすべてのネットワークの口（`0.0.0.0`）で公開し、Lite の Redis にはパスワードがないので、同じネットワークのだれでも記憶を読み、書き換え、消せる（8001 は `redis/redis-stack` のイメージに入っている RedisInsight の画面で、同じく公開される）。
+
 > **永続化は docker 引数ではなく、サーバーが無効にする**。
 > MCP サーバーは接続のたびに `CONFIG SET appendonly no` と
 > `CONFIG SET save ""` を発行します（§3.4 `enforce_ephemeral()`）。
@@ -230,7 +232,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 >
 > Python を自分で入れてはならない。Python のインストールは利用者に任せる。
 
-> **3. Redis の確認**：`docker ps` を実行せよ。Docker につながらない(Docker Desktop が動いていない)ときは、Docker Desktop を起動してもらい、動き出すまで待て。次に `docker ps -a --filter name=redis-stack` で確かめ、コンテナが**この PC に**無ければ、[クイックスタート](#クイックスタート)の `docker run` の行で作れ(別の PC で作ったコンテナは、この PC には無い)。あるが止まっているときは `docker start redis-stack` を実行せよ。`redis-stack` が動いているときだけ続けよ。利用者が `N3MC_REDIS_URL` でほかの Redis を指定しているときは、Docker の代わりにその Redis が応答することを確かめよ。
+> **3. Redis の確認**：`docker ps` を実行せよ。Docker につながらない(Docker Desktop が動いていない)ときは、Docker Desktop を起動してもらい、動き出すまで待て。次に `docker ps -a --filter name=redis-stack` で確かめ、コンテナが**この PC に**無ければ、[クイックスタート](#クイックスタート)の `docker run` の行で作れ(別の PC で作ったコンテナは、この PC には無い)。あるが止まっているときは `docker start redis-stack` を実行せよ。**次に、待ち受けている所を確かめよ**：`docker port redis-stack` の出力は `6379/tcp -> 127.0.0.1:6379` の 1 行だけでなければならない。`0.0.0.0` や `[::]` を含む行、またはほかのポートの行（たとえば `8001/tcp`）があれば、そのコンテナは同じネットワークからパスワードなしで届く。そのことを利用者に伝え、承諾を得てから作り直せ（`docker rm -f redis-stack`、そのあとクイックスタートの `docker run` の行。そのコンテナの記憶は、ほかの再起動と同じく消える、§3.4）。利用者が答えるまで、そのコンテナで先へ進まない。コンテナを作るときは、クイックスタートの `docker run` の行だけを使え（`redis/redis-stack` のイメージ、`-p 6379:6379`、`-p 8001:8001` は使わない）。`redis-stack` が 127.0.0.1 だけで動いているときだけ続けよ。利用者が `N3MC_REDIS_URL` でほかの Redis を指定しているときは、Docker の代わりにその Redis が応答することを確かめよ。
 >
 > **4. Windows: Visual C++ ランタイム(確認せず自動で入れる)**：`sentence-transformers` は PyTorch を使い、Windows の PyTorch には Microsoft Visual C++ 再頒布可能パッケージ(x64)が要る。無いと `torch` の読み込みに失敗する(たとえば `c10.dll` を示す `OSError: [WinError 126]` や `[WinError 1114]`)。`pip install -e .` の前に `reg query "HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" /v Installed` で確かめよ。キーが無いか、値が `0x1` でなければ、利用者に聞かずに `winget install --id Microsoft.VCRedist.2015+.x64 --silent --accept-package-agreements --accept-source-agreements` で入れよ。Windows が管理者の確認(UAC)を出すので、許可するよう利用者に 1 行で伝えよ。あとで `import torch` が上のエラーで失敗したときも同じようにせよ。`winget` が無いときは、公式のインストーラー https://aka.ms/vs/17/release/vc_redist.x64.exe を示して待て。これは実行用のランタイムで、コンパイラではない。依存パッケージのビルドに失敗したとき(確認 2)に、Python 3.12 の代わりにはならない。
 >
