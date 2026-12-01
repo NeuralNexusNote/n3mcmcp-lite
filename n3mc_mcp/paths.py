@@ -17,6 +17,8 @@ SERVER_LOG_NAME = "server.log"
 START_FAILED_NAME = "server_start_failed"
 NOTICES_NAME = "notices.json"
 AUDIT_NAME = "audit.log"
+# The hook entry puts the time of its audit.log line here for its child steps (§3.3, §12.2).
+AUDIT_TS_ENV = "N3MC_AUDIT_TS"
 
 
 def data_dir() -> str:

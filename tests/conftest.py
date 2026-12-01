@@ -118,6 +118,10 @@ def isolate(tmp_path, monkeypatch, request):
     for k in ("N3MC_REDIS_URL", "N3MC_SESSION_ID", "N3MC_AGENT_NAME", "CLAUDE_PROJECT_DIR", "HTTP_PROXY",
               "http_proxy"):
         monkeypatch.delenv(k, raising=False)
+    # The hook entry sets N3MC_AUDIT_TS in this process (audit_first): set then remove it, so that the
+    # teardown restores "not set" and no test sees another test's audit time.
+    monkeypatch.setenv("N3MC_AUDIT_TS", "x")
+    monkeypatch.delenv("N3MC_AUDIT_TS")
     url = REDIS_TEST_URL if not test_url_problem() else "redis://127.0.0.1:1/0"
     (data / "config.json").write_text(json.dumps({"redis_url": url, "server_port": TEST_PORT}), encoding="utf-8")
     from n3mc_mcp import cli, processor

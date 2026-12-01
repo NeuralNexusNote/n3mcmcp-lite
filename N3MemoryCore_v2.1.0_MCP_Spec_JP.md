@@ -399,7 +399,7 @@ N3MemoryCore は各レコードの出所と文脈を識別する 5 つの ID フ
 
 **アトミック性とガード**：ガードとレコードは **1 つの Lua スクリプト** `SAVE_WITH_GUARD`（§3.8）で書く。スクリプトは `SET <guard> <id> NX EX <ttl>` を実行し、それが成功したときだけ、すべてのレコード（単独のレコード、または親ドキュメントと**すべての**チャンク）に `HSET` + `EXPIRE` を行う。ここまでが 1 つのアトミックな手順である。同じ内容を同時に 2 回保存したときにどちらが勝つかは今までどおり `SET NX` が決め、「レコードはあるが TTL なし」は起きず、**「ガードはあるがレコードなし」も起きない**。先にガードを単独の `SET NX` で取り、レコードをそのあと `MULTI`/`EXEC` のパイプラインで書いてはならない。失敗の処理でガードを削除し直しても、その間にプロセスが終わると（サーバーが止まった、PC を切った）ガードだけが残り、同じ文をもう一度保存しても、何も保存されていないのに最大 `ttl_seconds` のあいだ `duplicate` と答えることになる。
 
-**検索は TTL を設定し直さない**：すべてのレコード、チャンク、親ドキュメント、ガードは、それを書いた保存から `ttl_seconds`（7 日）で消える。検索、想起、一覧、そのほかの読み出しは、どの TTL も変えない。検索ヒットの TTL（たとえば普通の行の上位と、その親ドキュメント、兄弟チャンク、ガード）を設定し直してはならない。設定し直すと、検索に出続ける記録は、INSTRUCTIONS（§5 (1)）、ツールの説明（§5 (3)）、ルールファイル（§12.9）、README が利用者に伝える「保存から 7 日で消える」より長く残る。この約束が仕様である。`ttl_refresh_on_search` は設定の項目ではない（今ある `config.json` に残った値は無視する、§6）。レコードとそのガードは、1 つのスクリプト（`SAVE_WITH_GUARD`、§3.8）が同じ TTL で書き、どちらも設定し直さないので、ガードを設定し直さなくても同時に失効する。
+**検索は TTL を設定し直さない**：すべてのレコード、チャンク、親ドキュメント、ガードは、それを書いた保存から `ttl_seconds`（7 日）で消える。フックの保存では、この「保存」は、その文を運んだフックの呼び出しが `audit.log` に行を書いた時である（§12.2、§12.6）。検索、想起、一覧、そのほかの読み出しは、どの TTL も変えない。検索ヒットの TTL（たとえば普通の行の上位と、その親ドキュメント、兄弟チャンク、ガード）を設定し直してはならない。設定し直すと、検索に出続ける記録は、INSTRUCTIONS（§5 (1)）、ツールの説明（§5 (3)）、ルールファイル（§12.9）、README が利用者に伝える「保存から 7 日で消える」より長く残る。この約束が仕様である。`ttl_refresh_on_search` は設定の項目ではない（今ある `config.json` に残った値は無視する、§6）。レコードとそのガードは、1 つのスクリプト（`SAVE_WITH_GUARD`、§3.8）が同じ TTL で書き、どちらも設定し直さないので、ガードを設定し直さなくても同時に失効する。
 
 **すでにあるレコードへの条件付きの書き込み**：`HSET` は、キーがなければ作ってしまう。そのため、`save_memory` 自身が行わないただ 1 つの書き込み — `repair_memory` が再埋め込みしたベクトル（§3.10）— は、**レコードの確認と書き込みを同じアトミックな手順で行う Lua スクリプト 1 つ**で実行する（`KEYS` / `ARGV` は `EVAL` と同じ）：
 
@@ -1155,7 +1155,7 @@ def python_cmd():
 
 ### 3.16 フックのレコード：役割の前置きと直接保存
 
-フックの保存は `POST /buffer`（§4.5）を通る。これは §3.8 / §3.11 / §3.13 の Lite の `save_memory` を、引数を 1 つ足して呼ぶ。足す引数は `role`（`"user"` か `"claude"`）である。**`save_memory` の決まりはすべてそのまま当てはまる** — 孤立サロゲートの除去、外側の `strip()`、空と見えない本文の確認、`skip_code_blocks`、`[code omitted]`、チャンクの閾値、Lite のチャンク分割（`chunk_threshold` 400 / `chunk_overlap` 100、§5 (7)）、親ドキュメント、`mem:sha:` / `docsha:` による完全一致の重複の拒否、`SET NX` で取るガード、1 つのパイプライン、TTL。`importance` は 1.0。役割の前置きは、`purify` の**後**、長さの判定の前に、次のように付ける（Free の `add_chunk_prefixes` の形）：
+フックの保存は `POST /buffer`（§4.5）を通る。これは §3.8 / §3.11 / §3.13 の Lite の `save_memory` を、引数を 1 つ足して呼ぶ。足す引数は `role`（`"user"` か `"claude"`）と `written_at`（§12.6）である。**`save_memory` の決まりはすべてそのまま当てはまる** — 孤立サロゲートの除去、外側の `strip()`、空と見えない本文の確認、`skip_code_blocks`、`[code omitted]`、チャンクの閾値、Lite のチャンク分割（`chunk_threshold` 400 / `chunk_overlap` 100、§5 (7)）、親ドキュメント、`mem:sha:` / `docsha:` による完全一致の重複の拒否、`SET NX` で取るガード、1 つのパイプライン、TTL。`importance` は 1.0。役割の前置きは、`purify` の**後**、長さの判定の前に、次のように付ける（Free の `add_chunk_prefixes` の形）：
 
 | `strip()` と `purify` の後の本文（`B`） | 保存するもの |
 |---|---|
@@ -1171,7 +1171,7 @@ def python_cmd():
 - **フックの保存：完全一致の重複は同じやりとりの中だけ。** フックの保存では、完全一致の重複の確認（§3.8）は、Free と同じく、同じ `turn_id` のレコードとだけ比べる。そのため**すべてのメッセージと応答が保存される**：2 つのやりとりで送った `ok` は、それぞれに 1 回ずつ、2 回保存される。1 つのやりとりの中では、確認は今も働く：Stop フックと §12 の transcript からの回収の両方が、同じ応答を同じ `turn_id` で保存したとき、2 回目の保存は `duplicate` と答える。**MCP の `save_memory` は Lite の決まりを保つ**（§3.8：すべてのレコードにわたる完全一致の重複）。`role` がなく、前置きを付けずに保存するからである。
 - **`skip_code_blocks: true` はフックの保存にも当てはまる**：フェンスを含むメッセージや応答は `skipped_code` と答え、保存しない。既定は `false` で、`[code omitted]` にして保存する。
 
-**`/buffer` の応答**：§4.3 の `save_memory` の結果の dict を JSON にしたもの（`saved`、`duplicate`、`skipped_code`、または `reason` 付きの `error`）。HTTP 200。Redis に届かないときは、HTTP 503 で `{"status": "error", "saved": false, "reason": "<backend_hint>"}`。
+**`/buffer` の応答**：§4.3 の `save_memory` の結果の dict を JSON にしたもの（`saved`、`duplicate`、`skipped_code`、`expired`（§12.6）、または `reason` 付きの `error`）。HTTP 200。Redis に届かないときは、HTTP 503 で `{"status": "error", "saved": false, "reason": "<backend_hint>"}`。
 
 **直接保存（サーバーなし）**：サーバーが使えないとき（応答がない、まだ起動中、起動に失敗した、ポートにほかのフォルダのサーバーがいる、タイムアウト、503 以外の HTTP エラー）、フック — と MCP の `save_memory`（§4.6）— は、自分のプロセスから Redis に直接保存する：`Database(cfg).save_memory(..., role=…, embed=False)`。これは同じ関数を `embed=False` で呼ぶもので、`sentence_transformers` を import せず、埋め込みを計算しない。そのため、どのレコード（独立したレコードもチャンクも）も **`embedding` フィールドなしで**書かれる。モデルが使えない間の保存（§3.9 手順 4）とまったく同じである。こうしたレコードは BM25 ですぐに見つかり、Lite の修復（`repair_memory` / `/repair`、§3.10）でベクトルを得る。フックはメッセージのたびに修復を呼ぶ（§12）。直接保存の前に、プロセスは §3.9 のとおり接続して `ensure_index()` を実行する（`enforce_ephemeral()` は実行しない。サーバーが接続したときに行う）。Redis にも届かないときは、何も保存しない：`audit.log` がすでに文を持っており（§12）、通知 `redis_unreachable` を出す。**送り直すためのキューは作らない。**
 
@@ -1274,7 +1274,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 |---|---|---|---|---|
 | `GET` | `/health` | `ensure_server` | — | `{"status": "ok", "root", "code_version", "pid", "redis"}`（§3.15） |
 | `POST` | `/shutdown` | `_stop_stale_server` | `{"root": str}` | `{"status": "ok"}`。`root` がサーバーのものでなければ 403（§3.15） |
-| `POST` | `/buffer` | フック（`--hook-submit`、`--save-claude-turn`） | `{"content": str, "role": "user" \| "claude", "agent_name": str?, "session_id": str?, "turn_id": str?, "no_model_wait": bool?}` | `save_memory` の結果の dict（§3.16）、HTTP 200。`no_model_wait: true`（フックは必ず送る）：モデルを待たない（§3.9）。Redis に届かない → 503 で `{"status": "error", "saved": false, "reason": "<hint>"}` |
+| `POST` | `/buffer` | フック（`--hook-submit`、`--save-claude-turn`） | `{"content": str, "role": "user" \| "claude", "agent_name": str?, "session_id": str?, "turn_id": str?, "no_model_wait": bool?, "written_at": number?}` | `save_memory` の結果の dict（§3.16）、HTTP 200。`no_model_wait: true`（フックは必ず送る）：モデルを待たない（§3.9）。`written_at`：TTL を数え始める時刻（UNIX 秒、§12.6）。Redis に届かない → 503 で `{"status": "error", "saved": false, "reason": "<hint>"}` |
 | `POST` | `/search` | `--hook-submit`、`--search` | `{"query": str, "session_id": str?, "since": str?, "until": str?, "limit": int?, "max_chars": int?, "no_model_wait": bool?}` | `{"text": "<# Recalled Memory Context block>"}`（§12「検索の出力」）。`no_model_wait: true`（`--hook-submit` だけが送り、`--search` は送らない）：モデルを待たない（§3.9）。サーバーはフックと `--search` をこの項目だけで見分け、`max_chars` では見分けない。`max_chars` がある → §3.17 の上限。ない → 上限なし。読めない `since` / `until`、または `since` が `until` より後 → 400 で `{"detail": "<the Error: text of §4.3.1>"}`。Redis に届かない → 503 で `{"detail": "<hint>"}` |
 | `POST` | `/repair` | `--hook-submit` | `{}` | §3.10 の `repair_memory` の結果の dict（1 回の呼び出し：`ensure_index()` と最大 200 のベクトル）。修復は 1 つのサーバーのプロセスで同時に 1 つだけ：動いている間の別の呼び出しは、すぐに `{"status": "ok", "message": "repair already running", "reembedded": 0, "remaining": 0}` を返す。Redis に届かない → 503 で `{"status": "error", "message": "<hint>"}` |
 | `POST` | `/tools/{name}` | MCP の薄いクライアント（`nudge=1`）、CLI（`nudge=0`） | ツールの引数を 1 つの JSON オブジェクトで（それ以外は `{}` として読む） | `{"text": "<the tool's result text>"}`、常に HTTP 200（エラーは §4.3 / §4.4 と同じく文の中にある）。ハンドラは §4.3 のハンドラで、呼び出しごとの `ensure_connected()` と §3.9 のバックエンドエラーを含む。`search_memory` には §3.17 の大きさの上限が加わる。クエリパラメータ `nudge`（既定 `1`）：`0` なら §5 (2) のリマインダを付けない |
@@ -2466,6 +2466,7 @@ n3mcmcp-lite/
 | `TestRolePrefix`（*Redis*） | 短いメッセージは、`agent_name` `claude-code` とフックの `session_id` を付けて `[user] <text>` として保存する。1,000 文字の本文は、親 `[claude] <body>` とチャンク `[claude 1/N] …` になる。`chunk_threshold` を少し超え、区切りで切ったあとの残りが 20 文字より短い本文（チャンク 1 つ。例：399 文字 + 空白 + 10 文字）は、親とチャンク `[claude] …` になる。長さの判定は前置きを無視する。`[code omitted]` は前置きより前にフェンスを置き換える。`mem:sha:<turn_id>:` / `docsha:<turn_id>:` は前置きを付けた文をそのやりとりの中でハッシュする。そのため MCP が保存した `ok` とフックの `[user] ok` はどちらも保存され、後のやりとりの同じ `[user] ok` はもう一度保存され、1 つの `turn_id` で 2 回保存した同じ応答（Stop フックと transcript からの回収）は `duplicate` になる。`skip_code_blocks: true` では、フェンスのあるメッセージは `skipped_code` になり、`audit.log` に残る |
 | `TestDirectSave`（*Redis*） | サーバーがない（ポートにほかのフォルダのサーバーがいる、サーバーがまだ起動中、も同じ）とき、フックは直接保存する：同じレコードと前置き、`embedding` フィールドなし、TTL あり。`sentence_transformers` は import されない（`sys.modules` で確かめる）。後の `/repair` がベクトルを足す。何もキューに入れない |
 | `TestRedisDown` | Redis に届かない（サーバーあり → `/buffer` が 503、サーバーなし → 直接保存が失敗）とき、フックは exit 0 で終わり、`audit.log` が文を持ち、通知 `redis_unreachable` は `docker start redis-stack` の案内を含み、次の検索の出力に出る。次に保存が成功した後で消える |
+| `TestTtlFromAudit`（*Redis*） | `remaining_ttl`：`written_at` なし → `ttl_seconds`、100 秒前 → 100 秒短い、未来・真偽値・文字列・NaN・無限大 → `ttl_seconds`。入口が `N3MC_AUDIT_TS` に監査の行の `ts` を入れる。UTC との差のない時刻は使わない。1 時間前の `written_at` の短文と長文では、レコード・ガード・親・チャンクの TTL が 1 時間短い。8 日前なら `expired` で何も書かない。MCP の保存は 7 日のまま。`--hook-submit` と `--save-claude-turn` は、サーバーを通しても直接保存でも `N3MC_AUDIT_TS` の時刻で数える。transcript から拾った応答は、同じセッションの Stop の行の時刻（5 時間前）で数え、ほかのセッションの行は使わない |
 | `TestHookSearchOutput` | フックは `# Recalled Memory Context`、`Source: N3MC Lite (7-day working memory)`（空の塊とどの代わりの出力にも）、`Search query: …` と Lite の行（`### [<id>] turn=… score=… saved=…`）を出力する。空なら `_No memories found._`。サーバーがなければ `_(memory search unavailable: <reason>)_`。表示の時期が来た通知は見出しのすぐ後 |
 | `TestHookSearchException` | `notices.json` の `last_shown` が文字列や壊れた値のとき、通知は出され、`last_shown` に今の時刻が書かれる。検索、描画、代わりの出力が例外を出しても（差し替え）、`--hook-submit` は `_(memory search unavailable: <例外の型>)_` を出力し、`[user]` を新しい `turn_id` で保存する |
 | `TestHookExitStatus` | `n3mc-lite-hook` と `n3mc-lite-stop-hook` は、上のどの経路でも exit 0 で終わる |
@@ -2735,6 +2736,7 @@ LLM の自発性に依存せず保存を保証したい場合、**MCP の建付�
 - フックの呼び出しごとに JSON の 1 行：`{"ts": <UTC ISO 8601>, "hook": "UserPromptSubmit" | "Stop", "raw": <the first 4,096 characters of stdin>, "payload": <the parsed JSON in full>}`。stdin が JSON でないときは、`payload` は `{"raw": <the whole stdin>}`。`ensure_ascii=False`、UTF-8、追記モードで、**ほかの何よりも先に**、入口自身が書く（サブプロセスではない）。
 - 同じファイルのほかのレコード：`{"ts", "hook": "UserPromptSubmit", "stage": "skipped", "reason": "system_prompt"}`、`{"ts", "hook": "UserPromptSubmit", "stage": "transcript_unreadable", "reason": "<short reason>"}`、§3.15 の通知。
 - 書き込みが失敗したら stderr に出し、フックは決して止めない。
+- 入口は、この行の `ts` を、子のステップ（`cli`）の環境変数 `N3MC_AUDIT_TS` に入れる（書き込みが失敗しても入れる）。フックの保存は、この時刻から TTL を数える（§12.6）。
 - `audit.log` が 50 MB より大きければ、`--stop` がそれを `audit.log.1` に名前を変える（古いものは置き換える）。
 - `audit.log` は、コードブロックや貼り付けた文も含めて、すべてのプロンプトと応答を丸ごと持つ。Redis に届かなかったメッセージの最後の控えである。これを読み戻して記憶に入れるものはない（§7）。
 
@@ -2783,10 +2785,11 @@ Free の決まりのまま。`transcript_path` はセッションの JSONL の t
 
 ### 12.6 フックからの保存
 
-1. **サーバーを通す**：`content`、`role`、`agent_name = "claude-code"`、`session_id`、`turn_id` を付けて `POST /buffer`（§4.5）。`saved`、`duplicate`、`skipped_code` はそれで終わりである。`error` の応答は stderr の 1 行（たとえば `empty content`）。
+0. **TTL を数え始める時刻**（`written_at`、UNIX 秒）：メッセージと、Stop の `last_assistant_message` は、`N3MC_AUDIT_TS`（§12.2）の時刻。§12.5 で transcript から拾った直前の応答は、`audit.log` の最後の 2 MB を後ろからたどり、`hook` が `Stop`、`payload.session_id` が同じで、`payload.last_assistant_message` がその文を含む、いちばん新しい行の `ts`。その行がなければ `N3MC_AUDIT_TS` の時刻。`N3MC_AUDIT_TS` がない、または UTC との差を持たない時刻のときは `written_at` を送らない。`save_memory` は TTL を `ttl_seconds − floor(今 − written_at)` 秒にし、ガード・レコード・親・チャンクをすべてこの TTL で書く。`written_at` がない（MCP と CLI の保存）、数でない、有限でない、または未来の時刻なら `ttl_seconds` のまま。TTL が 0 以下なら保存せず、`{"status": "expired", "saved": false}` を返す。理由: 利用者に約束する「保存から 7 日」の保存は、文が N3MC に届いて `audit.log` に書かれた時である。Stop フックが保存し損ねた応答を、次のメッセージのときに何時間も後で拾い直しても、その応答はそこから 7 日を超えて残らない。
+1. **サーバーを通す**：`content`、`role`、`agent_name = "claude-code"`、`session_id`、`turn_id`、`written_at`（あれば）を付けて `POST /buffer`（§4.5）。`saved`、`duplicate`、`skipped_code`、`expired` はそれで終わりである。`error` の応答は stderr の 1 行（たとえば `empty content`）。
 2. **Redis に届かない**（`/buffer` が 503 と答える）：直接保存は試さない。`redis_unreachable` を出す：`N3MC Lite could not reach Redis, so a message was kept only in <audit.log path>. ` + `backend_hint(redis_url)`（§3.9 項目 4）。
-3. **サーバーがない、またはほかの失敗**（`ensure_server` の後に使えるサーバーがない、接続エラー、タイムアウト、ほかの HTTP のステータス）：§3.16 の**直接保存**（`embed=False`）。`role`、`agent_name`、`session_id`、`turn_id` は同じ。Redis に届かないので失敗したとき（`redis.ConnectionError` / `redis.TimeoutError`、または §3.9 の接続の確認が失敗する）は、手順 2 と同じく `redis_unreachable` を出す。ほかの例外：`save_failed`（`A record could not be saved (<ErrorType>: <message>). Current memories may be lost.`）を出す。
-4. `saved` か `duplicate` で終わった保存は、`redis_unreachable` と `save_failed` を消す（後者を消さないと、1 回の保存の失敗で `save_failed` が 1 日 1 回ずっと出る）。
+3. **サーバーがない、またはほかの失敗**（`ensure_server` の後に使えるサーバーがない、接続エラー、タイムアウト、ほかの HTTP のステータス）：§3.16 の**直接保存**（`embed=False`）。`role`、`agent_name`、`session_id`、`turn_id`、`written_at` は同じ。Redis に届かないので失敗したとき（`redis.ConnectionError` / `redis.TimeoutError`、または §3.9 の接続の確認が失敗する）は、手順 2 と同じく `redis_unreachable` を出す。ほかの例外：`save_failed`（`A record could not be saved (<ErrorType>: <message>). Current memories may be lost.`）を出す。
+4. `saved`、`duplicate`、`expired` で終わった保存は、`redis_unreachable` と `save_failed` を消す（後者を消さないと、1 回の保存の失敗で `save_failed` が 1 日 1 回ずっと出る）。
 5. 送り直すためのキューは何も作らない。`audit.log` がすでに文を持っている。
 
 ### 12.7 検索の出力（`/search`、`--hook-submit`、`--search`）

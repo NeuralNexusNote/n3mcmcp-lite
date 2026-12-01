@@ -43,14 +43,17 @@ def read_stdin() -> str:
 
 
 def audit_first(hook_name: str, raw: str):
-    """Step 0: the audit record, before anything else (§12.2). Never raises."""
+    """Step 0: the audit record, before anything else (§12.2). Never raises. Its time goes to the child
+    steps in N3MC_AUDIT_TS: a record saved from this call expires ttl_seconds after it (§3.3)."""
     try:
         from n3mc_mcp import paths
+        ts = paths.utc_now_iso()
+        _os.environ[paths.AUDIT_TS_ENV] = ts
         try:
             payload = json.loads(raw)
         except ValueError:
             payload = {"raw": raw}
-        paths.append_audit({"ts": paths.utc_now_iso(), "hook": hook_name, "raw": raw[:4096], "payload": payload})
+        paths.append_audit({"ts": ts, "hook": hook_name, "raw": raw[:4096], "payload": payload})
     except Exception as e:  # noqa: BLE001
         try:
             print(f"[n3mc-lite] audit.log: {type(e).__name__}: {e}", file=sys.stderr)

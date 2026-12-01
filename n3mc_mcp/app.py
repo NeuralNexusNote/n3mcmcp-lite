@@ -112,7 +112,7 @@ def create_app(cfg, db, code_version, port=None, root=None):
         try:
             r = db.save_memory(body.get("content"), agent_name=body.get("agent_name"),
                                session_id=body.get("session_id"), turn_id=body.get("turn_id"), role=role,
-                               no_model_wait=bool(body.get("no_model_wait")))
+                               no_model_wait=bool(body.get("no_model_wait")), written_at=body.get("written_at"))
         except (redis.ConnectionError, redis.TimeoutError):
             db.mark_disconnected()
             return JSONResponse({"status": "error", "saved": False, "reason": backend_hint(db.url)}, status_code=503)

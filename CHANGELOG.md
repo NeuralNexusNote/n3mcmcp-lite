@@ -45,6 +45,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   document was not seen and the document fell to the weak matches. The model
   now scores up to 3 matched chunks of the parent and keeps the highest; the
   result still shows the parent's full text.
+- **A hook save expires 7 days after its `audit.log` line.** The hook entry
+  passes the time of its audit line to the save (`N3MC_AUDIT_TS`, `/buffer`
+  `written_at`), and the TTL is shortened by the time since then. A reply that
+  the Stop hook failed to save and that the next message recovers from the
+  transcript counts from the Stop hook's audit line, so it no longer lasts 7
+  days from the later recovery. A save whose 7 days are already over answers
+  `expired` and writes nothing. MCP and CLI saves are unchanged.
 
 ### Fixed
 - **A deleted text can be saved again.** A record saved without a role whose

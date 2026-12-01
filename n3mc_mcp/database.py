@@ -170,6 +170,20 @@ def doc_guard_candidates(content: str, turn_id: str = "") -> list:
     return _guard_candidates(DOCSHA_PREFIX, content, turn_id)
 
 
+def remaining_ttl(ttl: int, written_at=None, now=None) -> int:
+    """The TTL of a hook save (§3.3): ttl_seconds counted from written_at (the epoch of the audit.log line
+    of the hook call that carried the text), not from now. No written_at (an MCP or CLI save), a value that
+    is not a finite number, or one in the future: ttl unchanged."""
+    if written_at is None or isinstance(written_at, bool) or not isinstance(written_at, (int, float)):
+        return ttl
+    if not math.isfinite(written_at):
+        return ttl
+    elapsed = (time.time() if now is None else now) - float(written_at)
+    if elapsed <= 0:
+        return ttl
+    return ttl - int(elapsed)
+
+
 def _check_field(name, value):
     if value is None:
         return ""
@@ -433,7 +447,7 @@ class Database:
     # ── save (§3.8, §3.11, §3.13, §3.16) ─────────────────────────────────
 
     def save_memory(self, content, agent_name=None, owner_id=None, importance=None, session_id=None,
-                    turn_id=None, role=None, embed=True, no_model_wait=False):
+                    turn_id=None, role=None, embed=True, no_model_wait=False, written_at=None):
         cfg = self.cfg
         content = sanitize_surrogates(content)
         agent_name = sanitize_surrogates(agent_name)
@@ -469,7 +483,9 @@ class Database:
             session_id = self.default_session
         threshold = int(cfg.get("chunk_threshold", 400))
         overlap = int(cfg.get("chunk_overlap", 100))
-        ttl = int(cfg.get("ttl_seconds", 604800))
+        ttl = remaining_ttl(int(cfg.get("ttl_seconds", 604800)), written_at)
+        if ttl <= 0:
+            return {"status": "expired", "saved": False}
         prefix = f"[{role}] " if role else ""
         client = self._require()
         now = datetime.now(timezone.utc)
