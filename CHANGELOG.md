@@ -7,7 +7,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
-## [Unreleased]
+## [2.2.2] — Unreleased
+
+### Removed
+- **The CPU cross-encoder rerank (specification §3.14, step 5b) and the judgement that gives no normal rows for a
+  fact question that no stored record answers (step 5c) are removed.** The rerank model
+  (`hotchpotch/japanese-reranker-xsmall-v2`, about 150 MB) is a Japanese-specialised model and was downloaded on
+  the first start. Nothing is downloaded for them any more, and the resident server loads only the embedding
+  model. The settings `rerank_enabled`, `rerank_model`, `rerank_alpha`, `rerank_query_chars`,
+  `rerank_candidates`, `evidence_gate_enabled`, `evidence_min_rerank` and `evidence_min_rerank_latin` are gone. A
+  `config.json` that still holds these keys keeps working; they are not read. The lexical reranker
+  (`lexical_rerank_enabled`) is unchanged. The excerpt of a long parent document still shows the chunks that
+  matched, best-scored first (they are now kept in `_hit_texts`).
 
 ### Added
 - **MCP Registry publication from GitHub Actions.** New workflow

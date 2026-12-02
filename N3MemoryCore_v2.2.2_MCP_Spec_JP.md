@@ -1,4 +1,4 @@
-# N3MemoryCore MCP-Lite v2.2.1 [Volatile Memory — hooks for Claude Code, MCP for other apps]
+# N3MemoryCore MCP-Lite v2.2.2 [Volatile Memory — hooks for Claude Code, MCP for other apps]
 > NeuralNexusNote™ プロダクト — **Lite（揮発型）版**
 
 > **本版の位置付け**：N3MemoryCore MCP の無償 Lite 版（ワーキングメモリ）。ストレージは **Redis Stack（RediSearch）**、各エントリに **7 日の TTL**、それ以上の永続性はありません。SQLite + sqlite-vec で永続保存する **Pro 版** との差別化を明確化しています。
@@ -161,9 +161,9 @@ docker start redis-stack
 1. **Redis Stack を起動**（上記）。
 2. **本仕様書を AI に読み込ませて実装を依頼**：
    1. **フォルダを作る**:エクスプローラーで、空のフォルダを 1 つ作ります(例:`C:\Users\<あなたの名前>\n3mcmcp-lite`)。コードはこのフォルダに作られ、セットアップのあとも使い続けます。あとで消したり動かしたりしないでください。
-   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.2.1_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
+   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
    3. **そのフォルダで Claude Code を開く**:Claude のデスクトップアプリで、サイドバー上部の **Code** タブを開き、**+ New** で新しいセッションを始めます。プロンプト欄の下の行で、環境は **Local** を選び、その横のフォルダの欄で **Open folder…** を選んで、1 のフォルダを選びます。(ターミナルで使うときは、そのフォルダに移って `claude` を起動します。)
-   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.2.1_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
+   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
 
    AI は最初にフォルダ・Python・Redis を確かめ([§1](#1-ビジョン) の「セットアップ前の確認」)、足りないものがあれば手順を示して止まります。AI がパッケージ構成・RediSearch インデックス作成・常駐サーバー・フック・CLI・MCP の薄いクライアントまで生成します。段階的な **実装 → デバッグ → 自律評価 → 品質レビュー** の 4 フェーズ・ワークフローは [付録 B](#付録-b推奨-ai-支援ワークフロー) を参照。
 3. **導入と登録(AI が行う)**：AI がプロジェクトルートで `pip install -e .` を実行し、`n3mc-lite --init` で Claude Code に**フック**を登録し、Claude デスクトップアプリが入っていれば、その設定ファイルに MCP の入口の項目(絶対パス入り)を書き込み(控えを取り、この項目だけを置き換える)、すべてが起動することを確かめます([§8「コード生成の後の自動登録」](#コード生成の後の自動登録方法-a--必須))。Claude Code はフックで、Claude デスクトップアプリは MCP でつなぎます。セットアップでは、Claude Code に MCP を登録しません。Claude Code の設定ファイルを自分で編集する必要はありません。
@@ -181,7 +181,7 @@ docker start redis-stack
      ```
    - **uvx**（事前インストール不要・分離環境 — [`uv`](https://docs.astral.sh/uv/) が必要）。Claude デスクトップアプリ向け：
      ```bash
-     uvx --from n3memorycore-mcp-lite==2.2.1 n3mc-workingmemory
+     uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-workingmemory
      ```
    - **Claude Code プラグインマーケットプレイス**（pip/uvx コマンドを手動で打つ必要なし — プラグインが MCP の入口を `uvx` で動かすが、`uv` は PATH に必要）：
      ```
@@ -213,7 +213,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 
 > **1. インストール先のフォルダの確認**：方法 A は、AI を開いているフォルダ(カレントディレクトリ)にコードを書き込む。書き込むのは `pyproject.toml`、`README.md`、`tests/`、`n3mc_mcp/` など §2 のファイルである。このフォルダはセットアップの後も使われ続ける。`pip install -e .` で入れた場合、フック・常駐サーバー・MCP の入口はこのフォルダのコードを実行するので、あとでフォルダを消したり移したりすると記憶が動かなくなる。
 > 1. カレントディレクトリの絶対パスを示し、次のメッセージを表示せよ。「N3MC Lite をこのフォルダに入れます: <絶対パス>。コードはここに置かれ、あとでこのフォルダを消したり移したりすると記憶のフックと記憶のサーバーが動かなくなります。続けますか? (yes/no)」。**利用者の答えを待て。**はっきり yes のときだけ続けよ。
-> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.2.1_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
+> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.2.2_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
 > 3. 以前のセットアップが入っているときは、そのことを(その `pyproject.toml` の版と一緒に)メッセージに書き、この指示書からコードを作り直すか、そのまま使うかを聞け。以前のセットアップは別の PC からコピーされたものかもしれない。`.mcp.json` や `.claude/settings*.json` にある絶対パスのうち、この PC に存在しないものは、サーバーを登録するとき(§8)にこの PC のパスに書き換えよ。存在しないパスを残してはならない。
 > 4. ホームフォルダそのもの(`~`)やシステムのフォルダには入れない。
 
@@ -240,7 +240,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 >
 > git は要らない。`git clone` ではなくコピーでコードを受け取った場合も、git なしで続けよ。
 
-> **⚠️ 初回ダウンロード**：`sentence-transformers` が初回ツール使用時に `multilingual-e5-base` モデル（~1.1 GB）をダウンロードします。その間サーバーは無応答に見えますが、これは想定動作です。キャッシュ後は数秒で起動します。続けて、並べ直しのモデル `hotchpotch/japanese-reranker-xsmall-v2`（約 150 MB、§3.14 の手順 5b）も初回だけダウンロードします。取れないときは、並べ直しなしで動きます（検索は止まりません）。追加の pip パッケージは要りません（`sentence-transformers` の `CrossEncoder` を使います）。
+> **⚠️ 初回ダウンロード**：`sentence-transformers` が初回ツール使用時に `multilingual-e5-base` モデル（~1.1 GB）をダウンロードします。その間サーバーは無応答に見えますが、これは想定動作です。キャッシュ後は数秒で起動します。
 
 > **重要：文字数上限（設計制約）**
 > - フックの保存（Claude Code）：空でないすべてのメッセージと応答を丸ごと保存する。長さやスキップのパターンによる絞り込みはない。長いものは下の親ドキュメントの経路をとる（§3.16）。
@@ -260,9 +260,9 @@ n3memorycore-mcp-lite/
 ├── pyproject.toml                  # Package metadata and the five console scripts (below)
 ├── README.md / README_JP.md        # User guide (generated from this spec)
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v2.2.1_MCP_Spec_EN.md / _JP.md   # this specification
+├── N3MemoryCore_v2.2.2_MCP_Spec_EN.md / _JP.md   # this specification
 ├── n3mc_mcp/                       # Python package
-│   ├── __init__.py                 # Version marker (__version__ = "2.2.1")
+│   ├── __init__.py                 # Version marker (__version__ = "2.2.2")
 │   ├── __main__.py                 # Entry point: python -m n3mc_mcp (= the MCP thin client, run())
 │   ├── server.py                   # MCP thin client: stdio, tools/list, forwards tools/call to the resident server (§4.6); run()
 │   ├── tooldefs.py                 # The seven Tool definitions of §5 (3), shared by the thin client and the resident server
@@ -274,7 +274,7 @@ n3memorycore-mcp-lite/
 │   ├── lite_stop_hook.py           # Stop hook entry: audit.log → `cli --save-claude-turn` → `cli --stop`
 │   ├── context.py                  # `# Recalled Memory Context` block, context_size, size limit (§3.17)
 │   ├── database.py                 # Redis layer: index, CRUD, TTL, dedup (+ role prefixes §3.16, direct save without vectors)
-│   ├── processor.py                # Embedding, ranking, CJK tokenization, reranker
+│   ├── processor.py                # Embedding, ranking, CJK tokenization, lexical reranker
 │   ├── config.py                   # config.json load/save + UUID generation
 │   └── paths.py                    # data folder (~/.n3mc-workingmemory/) and its files (§7) + legacy platformdirs path for migration
 ├── plugins/n3mc-workingmemory/     # Claude Code plugin: the MCP entry, as in v1.12.2 (§8)
@@ -286,7 +286,7 @@ n3memorycore-mcp-lite/
 ├── tests/                          # pytest suite (§9)
 │   ├── conftest.py
 │   ├── test_database.py  test_processor.py  test_server.py  test_regressions.py
-│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_rerank.py
+│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_shaping.py
 └── examples/
     └── claude_desktop_config.json  # the desktop registration of §8 (no claude_code_mcp.json: Claude Code uses hooks)
 ```
@@ -308,13 +308,13 @@ n3memorycore-mcp-lite/
 
 **`pyproject.toml`**：公開リポジトリでは、今のファイル（ビルドバックエンド hatchling、メタデータ、キーワード、分類子、`[tool.hatch…]` の各節）を残し、下の項目だけを変える。**方法 A が空のフォルダに生成するとき**は、次のファイルを書いてから同じ項目を当てる：`[build-system]` `requires = ["hatchling>=1.21.0"]`、`build-backend = "hatchling.build"`。`[project]` `name = "n3memorycore-mcp-lite"`、`description = "N3MemoryCore MCP Lite - ephemeral 7-day hybrid-search memory over Redis Stack"`、`readme = { file = "README.md", content-type = "text/markdown" }`、`license = { file = "LICENSE" }`、`requires-python = ">=3.10"`、`authors = [{ name = "NeuralNexusNote" }]`、下の依存。`[tool.hatch.build.targets.wheel]` `packages = ["n3mc_mcp"]`。`readme` と `license` が指すファイルがないと、hatchling がメタデータを作れず `pip install -e .` は失敗する。そのため方法 A は、`README.md`（この指示書から書く短い利用案内）と `LICENSE`（Apache License 2.0 の全文）も書く。キーワード、分類子、URL は、手元へのインストールには要らない。プラグインのファイル（`plugins/…/plugin.json`、`.claude-plugin/marketplace.json`）は公開リポジトリだけのもので、方法 A は作らない。
 
-- `version = "2.2.1"`。
+- `version = "2.2.2"`。
 - `dependencies`：今の 6 つ（`mcp>=1.0.0,<2.0.0`、`redis>=5.0.0,<8.0.0`、`sentence-transformers>=2.7.0`、`uuid-utils>=0.6.0`、`platformdirs>=4.0.0`、`numpy>=1.26.0`）に、`fastapi>=0.110`、`uvicorn>=0.27`、`pydantic>=2.0`、`psutil>=5.9` を足す（下限は Free のもの）。
 - `[project.optional-dependencies] dev`：`httpx>=0.27` を足す（FastAPI の `TestClient` 用）。
 - `[project.scripts]`：上の表の 5 つのスクリプト。
 - 分類子 `Operating System :: OS Independent` を、`Operating System :: Microsoft :: Windows` と `Operating System :: POSIX :: Linux` に変える（macOS は対象外）。
 
-`.claude-plugin/marketplace.json` の `metadata.version` と、`plugins/n3mc-workingmemory/.claude-plugin/plugin.json` の `version` は、パッケージのバージョン（`2.2.1`）である。**`uvx` のコマンドは同じバージョンに固定する**。この文書にあるすべての `uvx --from n3memorycore-mcp-lite==<version>`（プラグインの MCP の入口、ルールファイルの `{cli}`、デスクトップの登録）は、パッケージのバージョンを書く。リリースでは、これらすべてを 2 つの `version` フィールドと一緒に変える。固定しないと、プラグインと pip のインストールが別のバージョンを動かしうる。それらのサーバーは `code_version` が違うので、互いを置き換え合う（§4.6）。
+`.claude-plugin/marketplace.json` の `metadata.version` と、`plugins/n3mc-workingmemory/.claude-plugin/plugin.json` の `version` は、パッケージのバージョン（`2.2.2`）である。**`uvx` のコマンドは同じバージョンに固定する**。この文書にあるすべての `uvx --from n3memorycore-mcp-lite==<version>`（プラグインの MCP の入口、ルールファイルの `{cli}`、デスクトップの登録）は、パッケージのバージョンを書く。リリースでは、これらすべてを 2 つの `version` フィールドと一緒に変える。固定しないと、プラグインと pip のインストールが別のバージョンを動かしうる。それらのサーバーは `code_version` が違うので、互いを置き換え合う（§4.6）。
 
 **そのまま残すファイル（この指示書からは作らない）**：`SECURITY.md`、`CONTRIBUTING.md`、`.github/`（issue と PR のテンプレート、`workflows/test.yml`、`workflows/pypi-publish.yml`、`workflows/mcp-registry-publish.yml`）、`server.json`（MCP レジストリの項目）、`.gitignore`、評価用スクリプト `tests/eval_*.py`、`tests/test_cross_session.py`。コードを作り直しても、これらを消したり書き換えたりしてはならない。`.github/workflows/test.yml` の CI マトリクスを手で直すときは、Windows と Linux だけを並べる。
 
@@ -746,7 +746,6 @@ fts_query = f"(@content_fts:({q}) | @content_ngram:({q}))"
 >
 > **スレッド安全性**：上記バックグラウンドロードと「最初のツール呼び出し」が競合して `get_model()` が 2 スレッドから同時に呼ばれうる。`get_model()` は **double-checked locking**（`threading.Lock`）でシングルトンを保護すること。
 
-> **並べ直しのモデル**（§3.14 の手順 5b）：`rerank_enabled` が `true` なら、常駐サーバーは起動のときに、埋め込みモデルのロックが空くのを待ってから、並べ直しのモデルを別のバックグラウンドのスレッドで読み込む（`start_rerank_background_load()`、自分のロックで守る）。読み込めないときの扱いは埋め込みモデルと同じ（`stderr` に 1 行、60 秒は読み込み直さない）だが、検索は止めず、並べ直しを飛ばすだけで、通知も出さない。
 
 手順 1 は完了してからでないとツール呼び出しを受け付けない。手順 2・3・4 はベストエフォート — 到達できない Redis や、RediSearch のない Redis（手順 3）はプロセスを止めないが、使える状態になるまでツールは無効（ツール呼び出しのたびに再試行する）。**手順 4 は上記の通りバックグラウンド化必須。**
 
@@ -966,38 +965,25 @@ KNN の候補をそのまま全部順位付けしてはならない。`multiling
 
 1. **時間窓（事前フィルタ）** — `since` / `until` はランキング後ではなく、KNN と BM25 のクエリ内で適用する（[§4.3.1](#431-取り出し拡張ツールretrieval-extensions) 参照）。
 2. **ベクトル下限** — `cos_sim < vector_min_cos`（既定 `0.83`）のベクトル候補を落とす。落ちた行も BM25 経由では入りうる（`cos_sim = 0.0` として）。**0.83 は `multilingual-e5-base` で計測した値（0.85 では、言い換えの問いの正しい記録がコサイン 0.83〜0.85 で落ちやすい。0.80 以下では無関係な行が急に増える）。`embedding_model` を変えたら計測し直すこと。**
-3. **融合スコア** — §3.6 の式、続いて親ドキュメント解決（§3.11）、語彙リランク（§3.6）、`filter_score` に対する `min_score` の足切り（§3.6）。
+3. **融合スコア** — §3.6 の式、続いて親ドキュメント解決（§3.11）、語彙リランク（§3.6）、`filter_score` に対する `min_score` の足切り（§3.6）。親ドキュメントの行は、この検索の候補に入ったその親のチャンクの文を、`score` の高い順に最大 3 つ（`DOC_HIT_CHUNKS`）、内部の値 `_hit_texts` に持つ。§3.17 の手順 2 の抜粋は、これから作る。
 4. **新しい版を先頭へ**（`version_order_enabled`、既定 `true`） — ユーザーが設定や事実を作り直すと、旧版と新版の両方が保存され（近似重複は拒否しない、§3.8）、両方が返ってくる。
    - 各結果の**代表埋め込み**を取る：独立行は自身の `embedding`、親ドキュメントは先頭チャンク（`chunk_ids[0]`）の `embedding`。代表テキスト（独立行の `content`、または先頭チャンクの `content`）が `version_min_chars`（既定 `100`）より短い行は対象外 — 短い行同士は似すぎていて、版違いと別の事実を区別できない。
    - 代表コサインが `>= version_sim_threshold`（既定 `0.98`）の 2 結果は同じ内容の版とみなし、推移的にグループ化する。
    - 各グループ内で行を `(timestamp_epoch, id)` の新しい順に並べ替える（`id` は UUIDv7 なので、同じ秒に保存した行も順序が付く）。**各位置のスコアはそのまま** — 動くのは行だけなので、最新版がグループ内の最高スコアを引き継ぐ。**2 件以上のグループの全員**に `_version_group`（1 から始まるグループ番号）を付ける。最新版がもともと先頭で何も動かなかったときも付ける（下の相対カットで旧版が残るように）。何も削除しない。`chunk_ids` がなかった時期に保存した親ドキュメントは代表がないので、グループにしない。
    - 0.98 は `multilingual-e5-base` での計測値：同じ設定の作り直し → 1.0、形が同じで値が違う設定 → 0.88〜0.91、1 つの長い返答内の別項目 → 最大 0.95。
 5. **相対カット** — **`filter_score`** が最も高い `filter_score` × `relative_min_score_ratio`（既定 `0.6`）未満の結果を落とす。ただし `_version_group` の印が付いた行は除く（旧版を新版の隣に残すため）。`0.0` で無効化。手順 4 は各位置の `score` をそのままにして行を動かすが、`filter_score` も同じように位置と一緒に残る。
-   - **5a. 完全に同じ content の集約** — content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim` と `keyword_relevance` のもとの値、`_version_group`、`rerank_score`）はその位置の行のままにし（その位置の行にない値は持たせない）、**それ以外のすべての値**（`id`、`timestamp`、`timestamp_epoch`、`turn_id`、`session_id`、`agent_name`、`parent_id` など）は**新しい記録**（`(timestamp_epoch, id)` が新しい行）から取る。フックの記録は往復ごとに重複を判定する（§3.8）ので、「はい」のような同じ発言は往復ごとに別の記録になり、同じ文が何行も並ぶ。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `turn_id` は古い記録のものになり、表示の出典と、`id` で引いた記録が食い違う。
-   - **5b. クロスエンコーダーによる並べ直し**（`rerank_enabled`、既定 `true`） — 結果が 2 件以上あるとき、上から `rerank_candidates`（既定 `20`）件を並べ直し、残りはその後ろにそのまま付ける。
-     - **モデル**: `hotchpotch/japanese-reranker-xsmall-v2`（約 150 MB。`sentence_transformers.CrossEncoder(name, max_length=512, device="cpu")`、名前は `rerank_model`）。CPU だけで動き、追加の pip パッケージは要らない。読み込むのは常駐サーバーだけで、起動のときに、埋め込みモデルの次にバックグラウンドで読み込む（Hugging Face のキャッシュを先に見て、なければダウンロードする）。読み込めないときは `stderr` に 1 行出し、60 秒は読み込み直さない（埋め込みモデルと同じ決まり、§3.9）。フックの検索（`no_model_wait`）は、まだ読み込んでいなければ待たずに並べ直しを飛ばす。MCP のツールの検索は、埋め込みモデルと同じく最大 20 秒待つ。採点は `predict(pairs, batch_size=16)`。
-     - **点**: 行ごとに、質問と、役割の接頭辞（`[user] `、`[claude 2/5] `、`[note] ` など）を除いた `content` の組をモデルに渡す。親ドキュメントの行は全文を渡さず、この検索の候補に入ったその親のチャンクを、`score` の高い順に最大 3 つ（`RERANK_DOC_CHUNKS`）それぞれ同じ形で渡し、いちばん高い点をその行の点とする（出力の本文と `id` は親のまま）。理由: モデルは先頭の 512 トークンまでしか読まないので、全文を渡すと、先頭から離れた所にある答えを読めない。親ドキュメントの行には、渡したチャンクをモデルの点の高い順に並べたものを内部の値 `_evidence` に入れる（§3.17 の手順 2 の抜粋に使う）。質問は `rerank_query_chars`（既定 `300`）字以下ならそのまま、長ければ前の半分と後ろの半分を ` … ` でつないだもの（`rerank_query_text`）。並べる値は `rerank_alpha × モデルの点 + (1 − rerank_alpha) × score ÷ 並べ直す行の中でいちばん高い score`（`rerank_alpha` 既定 `0.6`）で、大きい順。同じなら `(timestamp_epoch, id)` の新しいほうが先。
-     - **変えないもの**: 行の `score` と `filter_score` は書き換えない。モデルの点は行の内部の値 `rerank_score` に入れる（出力には出さない）。
-     - **版**: 並べ直して順が変わったら、`version_order_enabled` が `true` のとき、手順 4 の版の並べ替えをもう一度かける（新しい版を上に戻す）。
-     - **失敗したとき**: モデルが読み込めない、まだ読み込み中、採点が例外を出す（`stderr` に `Warning: rerank skipped (...)`）、のどれでも、行の順を変えない。このとき行に `rerank_score` は付かない。
-     - そのあと、普通の行を `limit` 件に切り詰める。
-     - 理由: 埋め込みとキーワードの点は、質問と言い回しが似ているだけの記録を上に出しやすい。クロスエンコーダーは質問と記録を一緒に読むので、答えになる記録を上に出せる。作者の環境（Pro の記録 24,413 件、ラベル付きの質問 138 問）で、上位 3 件に正解が入る割合が 0.703 から 0.790 に上がった。代わりに、検索 1 回の時間が延びる（作者の環境で、候補 20 件のとき数十〜数百ミリ秒）。
-   - **5c. 答えになる記録のない事実の質問**（`evidence_gate_enabled` と `rerank_enabled` が `true` のとき） — 尋ねられた事実が保存されていないとき、話題が近いだけの記録を普通の行（答えに使う行）として出さない。
-     - **事実を尋ねる質問**（`is_fact_question(query)`）: 前後の空白を除いた質問が 1〜120 文字で、次のどれかを含む。`いつ`（`いつか`・`いつでも`・`いつも`・`いつまでも` を除く）、`誰`・`だれ`（`か`・`でも`・`も` が続くものを除く）、`どこ`（`どこか`・`どこでも`・`どこにも`・`どこも` を除く）、`どちら`、`どっち`、`いくら`（`いくらでも`・`いくらか` を除く）、`何` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳・色・語・階・台・枚・本・社）か助詞（の・を・に・で（`でも` を除く）・が・は）が続くもの、`何` のあとに（空白 1 つまでをはさんで）ASCII の英字が続くもの（`何 GB`、`何km`）、`なぜ`（`なぜか` を除く）、`どうして`（`どうしても` を除く）、`どうやって`、`なに`（`なにか`・`なにも`・`なにより` を除く）、`なん` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳）が続くもの、`どの`（前が `な` のもの（`などの`）と `どのよう` を除く）、`どれ` のあとに `が`・`を`・`に`・`で`・`は`・`です`・`くらい`・`ぐらい`・`?`・`？`・文の終わりが続くもの、文の終わりの `は`（`?`・`？` が続いてもよい）、文の終わりの `教えて`・`おしえて`（`ください`・`下さい`・`くれ`・`ほしい`・`欲しい` が続いてもよい）と `知りたい`（`です` が続いてもよい）（そのあとに `。`・`.`・`!`・`！`・`?`・`？` が続いてもよい）、文の終わりの `ましたか`・`でしたか`・`ていますか`（そのあとに `。`・`.`・`?`・`？` が続いてもよい）、英語の `who`・`when`・`where`・`which`・`what`・`why`・`how`（語の境界で、大文字と小文字を区別しない）、文の初めの `tell me`、`did`・`does`・`do`・`is`・`are`・`was`・`were`・`has`・`have` の語で始まり `?` で終わる文。正規表現は `FACT_QUESTION_RE` に 1 つにまとめる。
-     - **判定**: 事実を尋ねる質問で、`limit` 件に切り詰めたあとの普通の行のうち `rerank_score` がいちばん高い行でも下限（`evidence_floor(query, cfg)`）未満なら、根拠なしとする。下限は、質問にかなか漢字（U+3040〜30FF、U+31F0〜31FF、U+3400〜4DBF、U+4E00〜9FFF、U+F900〜FAFF、U+FF66〜FF9F）が 1 字でもあれば `evidence_min_rerank`（既定 `0.1`）、なければ `evidence_min_rerank_latin`（既定 `0.02`）。行が 1 つで並べ直しが動かなかったときは、ここでその行だけを手順 5b と同じ形で採点する。行が 2 つ以上あるのに `rerank_score` がない（並べ直しが動かなかった、または失敗した）とき、モデルがない・まだ読み込み中のとき、採点が例外を出したとき（`stderr` に `Warning: evidence check skipped (...)`）は、判定しない。
-     - **根拠なしのとき**: 上から `min(min_results, limit)` 件の普通の行を弱い候補（`_weak`）にし、根拠なしの印（`_no_evidence`）を付ける。ほかの普通の行はなくす。記録は消さない。手順 6 の補充は、その行を数に入れてから行う。出力では、`_No memories found._` の次の行に `NO_EVIDENCE_NOTE` を出す（下の「出力形式」）。
-     - **変えないもの**: 事実を尋ねる質問でないとき、`rerank_score` が 1 行でも下限以上のとき、並べ直しを使わないときは、手順 5b のまま。
-     - 理由: 並べ直しのモデルは質問と答えの組で学習しているので、依頼や感想のような会話の発言には、答えになる記録にも低い点を付ける。すべての質問を点で切ると、会話の質問の正解が上位から落ちる。事実を尋ねる質問では、答えのない質問の行の点は低く、答えのある行の点は高い。かなも漢字も含まない質問（英語）では、答えになる記録にもモデルが低めの点を付けるので、下限を別にする。作者の環境（Pro、未登録の事実を尋ねる質問 24 問）で、答えのない質問に行が出た問は 24 から 3 に減り、正解が上位 3 件に入る成績は変わらなかった。
-6. **弱い候補による最低件数の補充** — 手順 5c の後に残った結果（5c で弱い候補にした行も数える）が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
+   - **5a. 完全に同じ content の集約** — content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim` と `keyword_relevance` のもとの値、`_version_group`）はその位置の行のままにし（その位置の行にない値は持たせない）、**それ以外のすべての値**（`id`、`timestamp`、`timestamp_epoch`、`turn_id`、`session_id`、`agent_name`、`parent_id` など）は**新しい記録**（`(timestamp_epoch, id)` が新しい行）から取る。フックの記録は往復ごとに重複を判定する（§3.8）ので、「はい」のような同じ発言は往復ごとに別の記録になり、同じ文が何行も並ぶ。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `turn_id` は古い記録のものになり、表示の出典と、`id` で引いた記録が食い違う。
+   - そのあと、普通の行を `limit` 件に切り詰める。
+6. **弱い候補による最低件数の補充** — 手順 5a の後に残った結果が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 2 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。BM25 のみの行としての `0.0` ではない）と、`min_score`（手順 3）・相対カット（手順 5）で落ちた結果。手順 2 で落ちて BM25 にもヒットした行は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` と `score` は、普通の行と同じ親ドキュメントの解決（§3.11）と語彙リランクを通して §3.6 の式で計算する。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルのコサイン距離では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の行と同じく効く（弱い候補も同じ事前フィルタ済みのクエリから来る）。
    - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp_epoch, id)` の新しいほうが先）。`score` は `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
-   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5c の後の結果（5c で弱い候補にした行を含む）の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5c の後の結果（5c で弱い候補にした行を含む）と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5c の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
-   - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補、content がすでに結果にある行（5c で弱い候補にした行と、足した弱い候補を含む）と完全に同じ候補は飛ばして次を見る（手順 5a と同じ考え方）。
+   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5a の後の普通の行の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5c の後の結果（5c で弱い候補にした行を含む）と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5c の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
+   - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補、content がすでに結果にある行（足した弱い候補を含む）と完全に同じ候補は飛ばして次を見る（手順 5a と同じ考え方）。
    - 合計が `min(min_results, limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける。弱い候補は常に普通の行のすべてより後に来る。
    - 検索は、普通の行にも弱い候補にも何も書かず、どの行の TTL も変えない（§3.3／§3.4／§3.6）。
    - `min_results: 0` ではこの手順を行わない。**空のクエリ、または空白だけのクエリでも行わない**（弱い候補は足さない）：空のクエリでもベクトル検索は空文字列を埋め込んで行を返すので、中身のないクエリに補充しても雑音が増えるだけである。
-   - 弱い候補は手順 4・5・5a・5b に関わらない（版の並べ替えと並べ直しで動かさず、相対カットの 1 位の値にも数えない）。
-7. **何も書かない**（普通の行は手順 5b のあとで `limit` 件に切り詰めてある）：`access_count` を増やさず（§3.6）、`EXPIRE` もガードの書き込みもしない（検索は TTL を変えない、§3.3）。
+   - 弱い候補は手順 4・5・5a に関わらない（版の並べ替えで動かさず、相対カットの 1 位の値にも数えない）。
+7. **何も書かない**（普通の行は手順 5a のあとで `limit` 件に切り詰めてある）：`access_count` を増やさず（§3.6）、`EXPIRE` もガードの書き込みもしない（検索は TTL を変えない、§3.3）。
 
 > **⚠️ `filter_score` で判定する理由**：最終スコアにはすでに `time_decay`（半減期 3 日）と `b_session`（別セッションは 0.6）が掛かっている。最終スコアで比べると、関連度が同じなら、トップのヒットより約 2.2 日古い記録（0.5^(2.2/3) ≈ 0.6）と、別セッションの記録はすべてカットを下回る — しかも既定の `session_id` はサーバープロセスごとの新しい UUID なので、MCP サーバーが最後に再起動する前に保存した記録はすべて別セッション扱いになる。例：現セッションの新しい記録が cos 0.86（スコア 0.602、カット 0.361）のとき、同じセッションの 3 日前の記録 cos 0.95（0.332）と、別セッションの 1 日前の記録 cos 0.99（0.330）・0.95（0.317）がすべて落ちる。Lite は 7 日のワーキングメモリなのに、最近のヒット 1 件が 2 日より古いものをすべて隠してしまう。
 
@@ -1025,7 +1011,6 @@ _If several versions of the same content appear, the one with the newest `saved`
 - 大きさの上限（§3.17）で抜粋にした親ドキュメントの行は、見出しの次の行が `_(Excerpt of this …)_` で、その後に `[…] <チャンクの文> […]` の行が続く（§3.17 の手順 2）。
 - **弱い候補**：`_weak` の行は、普通の行のすべての後に、`#### Possibly related (weak matches — may be unrelated)` の見出しの下に、同じ `### …` の形で出す。見出しは弱い候補が 1 件以上あるときだけ出す。
 - **普通の行が 0 件で弱い候補があるとき**：空の結果の文面 `_No memories found._` を出し、その後に弱い候補の見出しと行を出す。この場合、版についての一文は出さない。どちらも 0 件のときは `_No memories found._` だけ。
-- **根拠なし（手順 5c）**：弱い候補に `_no_evidence` の印の行があるときは、`_No memories found._` の次の段落に `NO_EVIDENCE_NOTE`（`_(No stored record answers this question; the rows below are only related. Do not take a date, number or decision from them as the answer.)_`）を出し、その後に弱い候補の見出しと行を出す。コンテキストの大きさの上限（§3.17）で縮めるときも、この行は残す。
 - フックの `# Recalled Memory Context` の塊の中でも、同じ表示を使う（§3.17、§12）。Lite には、別に Q-A のやりとりの塊（Free の `## Previous matching Q-A exchanges`）は**ない**。ヒットはレコード 1 つか親ドキュメント全体であり、その前後の会話は `recall_thread` / `--recall-thread` で読む。
 
 ### 3.15 常駐サーバー
@@ -1191,7 +1176,7 @@ Lite 自身の決まりである（N3MC Free にはこの上限はない）。N3
 - 出力の**部分**は、順に次のとおり：**頭**（フック：`# Recalled Memory Context`、`Source: N3MC Lite (7-day working memory)`、`Search query: <query>` と空行。MCP：なし）、**通知**、**版についての一文**、**普通の行**（`\n\n---\n\n` でつなぐ）、**弱い部分**（見出しと弱い行）、**尾**（MCP：`_NUDGE_AFTER_SEARCH`。フック：なし）。頭と尾以外の部分は、§3.14 / §5 (4) とまったく同じに `\n\n` でつなぐ。
 - **縮め方**：先にすべての出力を作る。収まれば、そのまま使う。収まらなければ、次を順に行い、収まった時点でやめる：
   1. 普通の行を、いちばん順位の低いものから 1 つずつ取り除く。ただし 3 つより多く残っている間だけ。最後に残した普通の行の後に、部分 `_(N lower-ranked match(es) omitted to keep this block within the context limit.)_`（N は取り除いた行の数）を、`\n\n` でつなげて足す（`---` ではつながない）。
-  2. **長い親ドキュメントを抜粋にする**：取り除いた普通の行をすべて戻し、親ドキュメントの行（普通の行と弱い行）を、抜粋のほうが短いものだけ抜粋に置き換える。抜粋は、見出しの行（§3.14 と同じ `### [doc×N] [<parent_id>] …`）、次の行の `_(Excerpt of this <n>-character document: the part(s) that matched this search, best first. The rest is left out to keep this block within the context limit. Full text: <how>.)_`（`<n>` は親の本文の文字数を 3 桁ごとに `,` で区切ったもの。`<how>` は、行に `turn_id` があれば `recall_thread / --recall-thread <turn_id>`、なければ `the CLI --search with the same keywords (not limited)`）、そのあとチャンクごとに 1 行の `[…] <チャンクの文> […]` である。チャンクは `_evidence`（§3.14 の手順 5b。並べ直しが動かなかったときは、この検索の候補に入ったその親のチャンクを `score` の高い順に最大 3 つ）で、その順に出す。チャンクの文は、保存のときに付けた役割の前置き（`[user] `、`[claude 3/28] ` など）を先頭から 1 つ外したもので、同じ文は 1 回だけ出す。保存した親の本文は変えない。収まらなければ、手順 1 と同じく普通の行をいちばん順位の低いものから取り除く（3 つより多く残っている間だけ）。理由: 親ドキュメントは 1 つで上限を超えうる。手順 3 は先頭から切るので、答えが文書の後ろにあると、検索が正しく 1 位に出しても、表示から答えが消える。
+  2. **長い親ドキュメントを抜粋にする**：取り除いた普通の行をすべて戻し、親ドキュメントの行（普通の行と弱い行）を、抜粋のほうが短いものだけ抜粋に置き換える。抜粋は、見出しの行（§3.14 と同じ `### [doc×N] [<parent_id>] …`）、次の行の `_(Excerpt of this <n>-character document: the part(s) that matched this search, best first. The rest is left out to keep this block within the context limit. Full text: <how>.)_`（`<n>` は親の本文の文字数を 3 桁ごとに `,` で区切ったもの。`<how>` は、行に `turn_id` があれば `recall_thread / --recall-thread <turn_id>`、なければ `the CLI --search with the same keywords (not limited)`）、そのあとチャンクごとに 1 行の `[…] <チャンクの文> […]` である。チャンクは `_hit_texts`（§3.14 の手順 3。この検索の候補に入ったその親のチャンクを `score` の高い順に最大 3 つ）で、その順に出す。チャンクの文は、保存のときに付けた役割の前置き（`[user] `、`[claude 3/28] ` など）を先頭から 1 つ外したもので、同じ文は 1 回だけ出す。保存した親の本文は変えない。収まらなければ、手順 1 と同じく普通の行をいちばん順位の低いものから取り除く（3 つより多く残っている間だけ）。理由: 親ドキュメントは 1 つで上限を超えうる。手順 3 は先頭から切るので、答えが文書の後ろにあると、検索が正しく 1 位に出しても、表示から答えが消える。
   3. 文を切る：尾を除いた出力をとり、末尾の空白を除いたその先頭部分のうち、先頭部分 + `\n\n` + `_(cut here to keep this block within the context limit.)_` + 尾 が収まる最も長いものを残す。残した行の中の長い親ドキュメントも、こうして縮める。
 - 手順 1 は、通知と弱い行を決して取り除かない（弱い行は、`min_results` より少ない行しか下限を通らなかったときだけあるので、そのとき出力は短い）。頭と尾は決して取り除かない。
 - ルールファイル（§12）は、同じキーワードで手で `--search` すれば省かれたものが見えることを Claude に伝える。MCP の指示は、このためには変えない。
@@ -1337,7 +1322,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 
 - **フックのないアプリでは、保存はモデル次第である**（§11）。指示とリマインダが保存を頼む。会話を丸ごと残せるのは Claude Code だけである。
 - **常駐サーバーが動けなければならない**（§2 の依存パッケージを持つ Python）。起動できないときは、検索は上のエラーを返し、保存はベクトルなしで入る。
-- **すべてのクライアントに 1 つのインストール。** フック・CLI・薄いクライアントは、同じコードを動かさなければならない。別のバージョンの写しは別の `code_version` を持ち、呼び出しのたびに互いのサーバーを置き換え合う（§3.15）。デスクトップアプリは、フックが使うのと同じスクリプトのフォルダの絶対パスで登録する。プラグインの利用者は、同じ `uvx --from n3memorycore-mcp-lite==2.2.1 …` の形で登録する（§8）。プラグインの `uvx` のコマンドはパッケージのバージョンに固定されている（§2）。そのため、どちらもこのリリースを使う限り、プラグインとデスクトップアプリは同じバージョンを動かす。
+- **すべてのクライアントに 1 つのインストール。** フック・CLI・薄いクライアントは、同じコードを動かさなければならない。別のバージョンの写しは別の `code_version` を持ち、呼び出しのたびに互いのサーバーを置き換え合う（§3.15）。デスクトップアプリは、フックが使うのと同じスクリプトのフォルダの絶対パスで登録する。プラグインの利用者は、同じ `uvx --from n3memorycore-mcp-lite==2.2.2 …` の形で登録する（§8）。プラグインの `uvx` のコマンドはパッケージのバージョンに固定されている（§2）。そのため、どちらもこのリリースを使う限り、プラグインとデスクトップアプリは同じバージョンを動かす。
 
 ---
 
@@ -1970,14 +1955,6 @@ _SOFT_BREAKS = (
   "lexical_rerank_enabled":   true,
   "rerank_weight":            0.3,
   "rerank_phrase_weight":     0.2,
-  "rerank_enabled":           true,
-  "rerank_model":             "hotchpotch/japanese-reranker-xsmall-v2",
-  "rerank_alpha":             0.6,
-  "rerank_query_chars":       300,
-  "rerank_candidates":        20,
-  "evidence_gate_enabled":    true,
-  "evidence_min_rerank":      0.1,
-  "evidence_min_rerank_latin": 0.02,
   "b_session_match":          1.0,
   "b_session_mismatch":       0.6,
   "skip_code_blocks":         false,
@@ -1989,7 +1966,7 @@ _SOFT_BREAKS = (
 }
 ```
 
-1.x の版の既存の `config.json` には最後の 3 つのキーがない。`rerank_enabled` から `evidence_min_rerank_latin` までの 8 つは、2.1.0 までの `config.json` にない。どちらも次の起動で既定値で補われる（下の「欠損フィールド」の決まり）。
+1.x の版の既存の `config.json` には最後の 3 つのキーがない。次の起動で既定値で補われる（下の「欠損フィールド」の決まり）。取り除いた並べ直しのキー（`rerank_enabled`、`rerank_model`、`rerank_alpha`、`rerank_query_chars`、`rerank_candidates`、`evidence_gate_enabled`、`evidence_min_rerank`、`evidence_min_rerank_latin`）が残っている `config.json` もそのまま動く。これらのキーは読まない。
 
 - `redis_url` — 接続 URL。環境変数 `N3MC_REDIS_URL` がこのフィールドより優先。
 - `ttl_seconds` — 新規メモリと sha ガードに適用する TTL（既定 7 日）。下げるのは問題ないが、1 週間を大きく超える値に上げると Lite の目的が崩れる。
@@ -2003,8 +1980,6 @@ _SOFT_BREAKS = (
 - `chunk_threshold` / `chunk_overlap` — スライディングウィンドウのサイズとオーバーラップ（既定 400 / 100 文字）。本文長がこの閾値を超えた場合に親ドキュメント＋チャンク化（[§3.11](#311-全文再現親ドキュメントチャンクパターン)）に入る。
 - `access_count_enabled`、`access_count_weight`、`access_count_max_boost`、`ttl_refresh_top_k`、`ttl_refresh_on_search` は設定の項目ではない：検索はレコードに何も書かない（[§3.6](#36-ランキング式)）。今ある `config.json` に残った値は、`config_type` の通知を出さずに無視する（消さなくてよい）。
 - `lexical_rerank_enabled` / `rerank_weight` / `rerank_phrase_weight` — 融合スコア後の軽量語彙リランカー（[§3.6](#36-ランキング式)）。`false` で融合スコアをそのまま使う。
-- `rerank_enabled` / `rerank_model` / `rerank_alpha` / `rerank_query_chars` / `rerank_candidates` — CPU のクロスエンコーダーで上位の結果を並べ直す処理（[§3.14](#314-検索結果の整形) の手順 5b）。`false` で並べ直さず、モデルも読み込まない。語彙リランカー（`lexical_rerank_enabled`）とは別のもので、両方が動く。
-- `evidence_gate_enabled` / `evidence_min_rerank` / `evidence_min_rerank_latin` — 答えになる記録のない事実の質問で、行を普通の行として出さない処理（[§3.14](#314-検索結果の整形) の手順 5c）。下限は、かなか漢字を含む質問が `evidence_min_rerank`、含まない質問が `evidence_min_rerank_latin`。どちらも `hotchpotch/japanese-reranker-xsmall-v2` で測った値で、`rerank_model` を替えたら測り直す。`rerank_enabled` が `false` のときは働かない。
 - `b_session_match` / `b_session_mismatch` — ランキング式の `b_session` 係数（[§3.6](#36-ランキング式)）。検索リクエストの `effective_session`（呼び出し時引数 → `N3MC_SESSION_ID` 環境変数 → プロセス起動時 UUID）と行の保存時 `session_id` を比較し、一致なら `b_session_match`（既定 `1.0`）、それ以外なら `b_session_mismatch`（既定 `0.6`）を最終スコアに乗算する。両方を `1.0` に設定すれば実質無効化（全行対称）。
 - `skip_code_blocks` — `true` のとき `save_memory` はトリプルバッククォートフェンス（```` ``` ````）を含む本文を拒否し、`{"status": "skipped_code", "saved": false}` を返す。既定は `false`（FastAPI 時代の N3MemoryCore に倣い「コードをメモリに入れたくない」ユーザー向けのオプトイン）。ヒューリスティックはフェンス記号のみ — 散文とコード混在でも一括拒否である。`false` のときは、コードブロックを `[code omitted]` に置き換えて保存する（§3.13）。LLM は §5 の指示で、`skipped_code` を受けた同一ペイロードを再送せず、代わりにコードの要約散文を保存するよう誘導される。
 - `server_port` — 常駐サーバーのポート（既定 `18524`、§3.15）。Free は 18520、Pro は 18521、PostgreSQL 版は 18522、Ollama 版は 18523 を使う。1 台の PC では、N3MC の製品ごとに自分のポートを持たせる（§14）。
@@ -2033,11 +2008,9 @@ _SOFT_BREAKS = (
 | `chunk_threshold` | 整数 | ≥ 50 |
 | `chunk_overlap` | 整数 | ≥ 0 かつ < `chunk_threshold`（`chunk_threshold` を確認したあとの有効な値）。設定値 — キーがないか拒否されたときは既定の 100 — が `chunk_threshold` 未満でなければ、`chunk_threshold // 4` を使う（`chunk_threshold` だけを 100 以下に下げても保存が壊れてはならない）。確かめて知らせるのは、利用者が書いたキーだけである。`chunk_overlap` がないときは、有効な値（この場合は `chunk_threshold // 4`）でファイルを補う。そうしないと、次の起動で、利用者が書いていない `chunk_overlap` を知らせてしまう |
 | `version_min_chars`, `min_results` | 整数 | ≥ 0 |
-| `rerank_query_chars` | 整数 | 20〜2000 |
-| `rerank_candidates` | 整数 | 2〜100 |
 | `half_life_days` | 数値 | > 0 |
 | `bm25_min_threshold`, `rerank_weight`, `rerank_phrase_weight` | 数値 | ≥ 0 |
-| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus`, `rerank_alpha`, `evidence_min_rerank`, `evidence_min_rerank_latin` | 数値 | 0〜1 |
+| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `b_session_match`, `b_session_mismatch`, `weak_related_bonus` | 数値 | 0〜1 |
 | `server_port` | 整数 | 1〜65535 |
 | `context_max_chars` | 整数 | 2000〜10000 |
 | `bind_host` | 文字列 | 何でもよい（`127.0.0.1` 以外の値は警告を出す、§3.15） |
@@ -2114,7 +2087,7 @@ pip でのインストール（絶対パスと `env`）：
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.2.1", "n3mc-workingmemory"],
+      "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"],
       "env": {
         "N3MC_AGENT_NAME": "claude-desktop"
       }
@@ -2154,7 +2127,7 @@ Claude Code は、フック（すべてのメッセージと応答を保存し�
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.2.1", "n3mc-workingmemory"]
+      "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"]
     }
   }
 }
@@ -2189,7 +2162,7 @@ python "${CLAUDE_PLUGIN_ROOT}/hooks/install_permissions.py" || py "${CLAUDE_PLUG
 `<FALLBACK>` は、下の「自動許可」にあるフォールバックの JSON の文（`\"` のエスケープ込み）である。
 
 - 常駐サーバーは、MCP の入口が自分の `sys.executable` で起動する（`-m n3mc_mcp.cli --run-server`、§3.15）。つまり `uvx` の環境の中で動く。
-- `--uvx` は、`uvx` で動くフックの入口（手で `uvx --from n3memorycore-mcp-lite==2.2.1 n3mc-lite-hook --uvx` と登録したもの）に、ルールファイルを `uvx --from n3memorycore-mcp-lite==2.2.1 n3mc-lite` のコマンドの形で書くよう伝える（§12）。これがなければ `python -m n3mc_mcp.cli` の形を使う（pip のインストール）。
+- `--uvx` は、`uvx` で動くフックの入口（手で `uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-lite-hook --uvx` と登録したもの）に、ルールファイルを `uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-lite` のコマンドの形で書くよう伝える（§12）。これがなければ `python -m n3mc_mcp.cli` の形を使う（pip のインストール）。
 - **`uvx` の起動時間（Windows 11、uv 0.11.7、パッケージは uv のキャッシュに入っている。1 回の慣らしの後の 10 回の中央値）**：システムの Python で `python -c pass` は 125 ms。`uvx --from n3memorycore-mcp-lite==2.0.2 python -c pass` は 316 ms。`uvx --from n3memorycore-mcp-lite==1.12.2 python -c "import n3mc_mcp.config"` は 503 ms。したがって `uvx` は、起動ごとに約 0.19 秒を足す（プラグインの MCP の入口は、セッションごとに 1 回起動する）。計測していないもの：パッケージのダウンロードや更新が要る実行、Linux。`uvx` のコマンドはパッケージのバージョンに固定する（§2）。
 
 **(b) pip**
@@ -2327,7 +2300,6 @@ $env:N3MC_REDIS_TEST_URL = "redis://localhost:6390/0"; pytest tests/ -q
 - `HOME` と `USERPROFILE` を一時フォルダにする。そのため `--init`、プラグインの許可スクリプト、`~/.claude.json` の確認は一時ファイルを読み書きする。**本物の `~/.claude/settings.json` は決して読み書きしない。**
 - テストが自分のポートで自分のサーバーを起動するとき以外は、`_request_shutdown` と HTTP の送り手（`_post`、`_get`）を偽物に差し替える（HTTP の層のテストは、`Host: 127.0.0.1:<port>` を付けて FastAPI の `TestClient` を使う）。
 - テストが起動したサーバーは、テストが終わる前にすべて止める（自分のポートへの `/shutdown` で）。
-- **並べ直しのモデルを読み込ませない**：偽の埋め込みを使うテストでは、`processor.get_reranker` を `None` を返す偽物に、`processor.start_rerank_background_load` を何もしない偽物に差し替える（§3.14 の手順 5b と 5c は動かない）。並べ直しを確かめるテストだけが、自分の偽のモデル（`predict(pairs, batch_size=16)` が文ごとに決めた点を返す）を渡す。テストが約 150 MB のモデルを取りに行くことはない。
 
 `monkeypatch.setattr` / `monkeypatch.setenv` を使い、テストの終わりに pytest に元に戻させる。テストの中で **`monkeypatch.undo()` を決して呼ばない**：テストの途中で本物のパスが戻り、その後の書き込みが本物のデータフォルダに行く。
 
@@ -2343,7 +2315,7 @@ n3mcmcp-lite/
     ├── conftest.py          # Shared fixtures: isolated data dir, Redis URL override, dummy vectors
     ├── test_safe_path.py    # 安全なインポートパス: 今のフォルダのファイルが N3MC の中で動かない（モデル不要）
     ├── test_database.py     # Layer 1: Redis / RediSearch unit tests (CRUD, schema, TTL, dedup, BM25, KNN)
-    ├── test_processor.py    # Layer 2: ranking math, embeddings, purify, chunking, reranker
+    ├── test_processor.py    # Layer 2: ranking math, embeddings, purify, chunking, lexical reranker
     ├── test_server.py       # Layer 3: MCP tool dispatch E2E (isolated `config.json` + flushed DB 0)
     ├── test_regressions.py  # Layer 4: regression tests (query cleaning, exact-only dedup, pre-filter, shaping, config)
     ├── test_hooks.py        # Layer 5: hook flow, role prefixes, direct save
@@ -2352,7 +2324,7 @@ n3mcmcp-lite/
     ├── test_mcp_client.py   # Layer 8: MCP thin client
     ├── test_context_limit.py # Layer 9: context size limit
     ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
-    └── test_rerank.py       # Layer 11: cross-encoder rerank, no-evidence judgement, identical content (fake model)
+    └── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
 ```
 
 **Layer 3**：ツールのハンドラは `tools.py` にあり（常駐サーバーの中で `/tools/<name>` のハンドラとして呼ばれる）、テストはその文を確かめる。
@@ -2514,7 +2486,7 @@ n3mcmcp-lite/
 
 | テストクラス | テスト内容 |
 |---|---|
-| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.2.1` と `mcp>=1.0.0,<2.0.0` を宣言する |
+| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.2.2` と `mcp>=1.0.0,<2.0.0` を宣言する |
 | `TestThinTools` | `tools/list` は、サーバーなしで §5 (3) の 7 つの定義をそのまま返す。指示は §5 (1) の文そのまま。ハンドラは `validate_input=False` で登録する（拒まれたらなしで） |
 | `TestForwarding` | 各ツールは引数を付けて `POST /tools/<name>?nudge=1` として送り、応答の文をそのまま（バイト単位で同じに）返す。`session_id` は `search_memory` / `save_memory` で、ないときだけ埋める（引数 → `N3MC_SESSION_ID` → プロセスの UUID。どの呼び出しでも同じ）。`agent_name` を埋める（引数 → `N3MC_AGENT_NAME` → `clientInfo.name` → 空。空白の引数でほかに値がなければ空にし、空白のまま保存しない）。ハンドラの中の例外は、ちょうど `Error: <メッセージ>` + `_NUDGE_GENERIC` になる。どの結果も `isError` を設定しない。`importance: "nan"` はサーバーに届き、Lite の JSON を受け取る（SDK の検証エラーではない） |
 | `TestThinNoServer` | サーバーがない / まだ起動中 / 起動に失敗した / ほかのフォルダのサーバー：`save_memory` は直接保存する（`embedding` フィールドなし、§4.6 の `warning` と `detail`）。ほかのツールは §4.6 の文を返す。Redis も止まっている → バックエンドエラーの JSON。`delete_memory` / `delete_memories_by_session` と `--delete` / `--delete-session`：未送信 → "Nothing was deleted"、完了 → 通常の応答、削除後に応答が失われた（タイムアウトを差し込む）→ `"status": "unknown"` |
@@ -2548,21 +2520,15 @@ n3mcmcp-lite/
 | `TestSeparateNames` | 既定のポート 18524、データフォルダ `~/.n3mc-workingmemory`、ルールファイル `n3mc-lite-behavior.md`、PID ファイル `n3mc-lite.pid`、コマンド `n3mc-lite*` — どれも Free のもの（`18520`、`~/.n3mc`、`n3mc-behavior.md`、`n3mc*`）や Pro のもの（`18521`）と同じでない |
 | `TestRulesFile` | ルールファイルは、`python -m n3mc_mcp.cli` の形か、`--uvx` 付きなら `uvx` の形で、テンプレートから書く。もう一方の形のテンプレートと同じファイルは置き換える（バックアップ付き）。手で直したファイルは置き換えず、`rules_md_edited:<hash>` を出す。1 行目は `<!-- n3mc-lite-behavior v1 -->` |
 
-### Layer 11: `tests/test_rerank.py`（モデル不要）
+### Layer 11: `tests/test_shaping.py`
 
-偽の並べ直しのモデル（文ごとに決めた点を返す `predict`）を使う。`TestSearch` だけがテスト用の Redis を使う。
+`TestSearch` と `TestEvidenceExcerpt` だけがテスト用の Redis を使う。
 
 | テストクラス | テスト内容 |
 |---|---|
-| `TestHelpers` | 長い質問は前と後ろの半分を ` … ` でつなぐ。役割の接頭辞（`[user] `、`[claude 2/5] `、`[note] `）を除く。事実を尋ねる質問（`いつ`・`誰`・`どこ`・`いくら`・`何日`・`どれ`・文の終わりの `は`・`何 GB`・`なぜ`・`どうやって`・文の終わりの `教えて` / `知りたい` / `ましたか`・英語の `when` / `how much` / `why` / `tell me` / `Did …?`）を見分け、不定の語（`いつか`・`誰でも`・`どこか`・`何か`・`なぜか`・`どうしても`）、作業の依頼（`これを直してください`・`Can you fix this?`）、文の終わりでない `教えて`、空の質問、121 文字以上の質問は事実の質問としない。下限はかなか漢字があれば 0.1、なければ 0.02 |
-| `TestConfig` | 既定値（`rerank_enabled` true、`evidence_gate_enabled` true、`rerank_alpha` 0.6、`rerank_query_chars` 300、`rerank_candidates` 20、`evidence_min_rerank` 0.1、`evidence_min_rerank_latin` 0.02）。範囲外や型の違う値は既定値を使い、`config_type` の通知に項目名が出る |
-| `TestCrossRerank` | モデルの点の高い行が上に来る。モデルには役割の接頭辞を除いた文が渡る。`score` と `filter_score` は変わらず、`rerank_score` に点が入る。`rerank_alpha` 0 では元の順。モデルの点も `filter_score` も同じ 2 行では、`score` の高い行（新しい記録）が先。並べ直すのは上から `rerank_candidates` 件だけ。モデルがないときと採点の例外では行をそのまま返し（例外では stderr に `rerank skipped`）、`rerank_score` は付かない。`rerank_enabled: false` ではモデルを呼ばない。フックの検索の `no_model_wait` がモデルの取得に渡る |
-| `TestNoEvidence` | どの行の点も下限未満の事実の質問は根拠なし。1 行でも下限以上なら根拠あり。英語の質問は 0.02 を下限にする。事実の質問でないときは判定しない。行が 1 つなら、そこで採点する。モデルがないときは判定しない。`evidence_gate_enabled: false`、`rerank_enabled: false` では判定しない |
-| `TestCollapse` | 同じ content の行は、いちばん上の位置に 1 行だけ残る。順位の値（`score`、`filter_score`、`_version_group`）はその位置の行のもので、`id`・`session_id`・`agent_name`・`turn_id` は新しい記録のもの。その位置の行にない順位の値は持たない |
-| `TestRender` | 根拠なしの弱い候補があると、`_No memories found._` の次に `NO_EVIDENCE_NOTE` が出て、版についての一文は出ない。印のない弱い候補だけのときは出ない |
-| `TestSearch`（*Redis*） | `Database.search` を通して：モデルの点で答えの行が 1 位に上がる。答えのない事実の質問では普通の行がなくなり、弱い候補に根拠なしの印が付く。答えのある事実の質問と依頼の質問では普通の行が残る。別の往復で保存した同じ発言は、結果に 1 行だけ出て、新しい記録の `id` を持つ |
-| `TestParentEvidenceInChunks`（*Redis*） | 先頭の 500 字だけを読む偽のモデルで：答えの 1 文を先頭・中央・末尾に置いた長い資料（6 チャンク）と短い記録 4 件を保存し、資料についての事実の質問では、その親が普通の行の 1 位に 1 回だけ出て、本文は親の全文。短い記録の答えの質問 3 問は答えの行が 1 位、答えのない質問 3 問は普通の行なし。行が親 1 つだけのときもチャンクで採点する。モデルに渡すのは親ごとに最大 `RERANK_DOC_CHUNKS`（3）のチャンク |
-| `TestEvidenceExcerpt`（*Redis*） | 28 チャンクの親の先頭・中央・末尾に答えを置くと、MCP の `search_memory`（`context_max_chars` 9,500）とフックの塊のどちらにも答えの文と `Excerpt of this` の行が入り、上限に収まる。チャンクの役割の前置きは出さず、保存した親の本文は変えない。全文が収まるときは全文のまま。モデルがないときは候補に入ったチャンクを使う。親が 2 つと弱い行があっても、それぞれの答えが入り、点の高いチャンクが先 |
+| `TestCollapse` | 同じ content の行は、いちばん上の位置に 1 行だけ残る。順位の値（`score`、`filter_score`、`_version_group`）は上の位置の行のもの、それ以外の値（`id`、`session_id`、`agent_name`、`turn_id`）は新しい記録のもの。上の行にない順位の値は引き継がない |
+| `TestSearch`（*Redis*） | `Database.search` を通して：同じ content の 2 つの記録（2 つの往復で保存）は、新しいほうの 1 行になる |
+| `TestEvidenceExcerpt`（*Redis*） | 28 チャンクの親の先頭・中央・末尾に答えを置くと、MCP の `search_memory` の文（`context_max_chars` 9,500）もフックの塊も、上限の中で答えと `Excerpt of this` の行を含む。チャンクの役割の接頭辞は出さず、保存した親の本文は変わらない。全文が収まるときは全文を出す。親の行は、ヒットしたチャンクを `_hit_texts` に持つ。親 2 つと弱い候補 1 つのとき、どれも答えがあり、最初のヒットしたチャンクが先に来る。短い行は変えない |
 
 ### 安全なインポートパス: `test_safe_path.py`（モデル不要）
 
@@ -3080,9 +3046,9 @@ Lite は、N3MC-Free、N3MC-Pro、MCP の Pro / PostgreSQL / Ollama 版と同じ
 
 ## 付録 A：オプション拡張（本 Lite 版には含めない）
 
-Lite 版は §3.6 に記載したハイブリッド + 時間減衰ランカーと、§3.14 の手順 5b の小さなクロスエンコーダー（CPU、約 150 MB）で止めている。以下の拡張は **出荷仕様には含まれない** — 将来ユーザーや AI が「試してみたい」となった時に迷わないよう、拡張余地の見取り図として記す。いずれも Lite 版が正しく動作するために必須ではなく、各々が「精度 vs レイテンシ」のトレードである。
+Lite 版は §3.6 に記載したハイブリッド + 時間減衰ランカーで止めている。以下の拡張は **出荷仕様には含まれない** — 将来ユーザーや AI が「試してみたい」となった時に迷わないよう、拡張余地の見取り図として記す。いずれも Lite 版が正しく動作するために必須ではなく、各々が「精度 vs レイテンシ」のトレードである。
 
-- **大きなクロスエンコーダーや LLM による再順位付け** — 手順 5b のモデル（`hotchpotch/japanese-reranker-xsmall-v2`）より大きなモデル（例: `BAAI/bge-reranker-base`、~278 MB、`hotchpotch/japanese-reranker-small-v2`）や、LLM で候補を読み直す。精度は上がりうるが、検索 1 回の CPU の時間が大きく延びる。`hotchpotch/japanese-reranker-small-v2` は、作者の環境で xsmall より約 2 倍遅く、上位 3 件の成績も低かった。`rerank_model` を替えるだけで試せるが、`evidence_min_rerank` と `evidence_min_rerank_latin`（手順 5c）はモデルごとに測り直す。
+- **クロスエンコーダーや LLM による再順位付け** — 質問と候補の記録を一緒に読むモデル（クロスエンコーダー）や、LLM で候補を読み直す。精度は上がるかもしれないが、検索のたびに CPU 時間がかなりかかり、モデルのダウンロードも要る。日本語に特化していない多言語のモデルを選び、頼る前に自分の記録で測ること。
 - **HyDE（Hypothetical Document Embeddings）** — ユーザーのクエリを埋め込む前に、小型 LLM で「仮の回答」を合成し、その回答をクエリの代わりに（または併用で）埋め込む。クエリが短く曖昧で、記憶側が長く具体的な場合に効く。検索ごとに LLM ホップが入るため、「外部 API コール無し」を謳う Lite 版とは相性が悪い — ローカル LLM が既に利用可能な場合に限り選択肢となる。
 - **日本語形態素解析** — 本版はすでに [§3.7](#37-トークナイズと句読点処理) の通り CJK バイグラム展開で日本語・中国語 BM25 を補強している。さらに精度を求めるなら保存時に形態素解析器で本文（`content`）を事前分割する — 候補は `fugashi` + `unidic-lite`（MeCab ベース、~50 MB）、`SudachiPy` + `sudachidict-core`（~70 MB、A/B/C 三段の分割粒度）、バイナリ依存を避けたいなら純 Python の `Janome` — 表層形をスペース結合したものを並列 `text_tokens` TEXT フィールドに格納し、BM25 検索はこのフィールドを参照する。ベクトル検索側は影響なし（e5 埋め込みモデルは日本語を直接扱える）、表示用の本文（`content`）はそのまま保持する。見込みコストは `save_memory` 1 回あたり +5〜20 ms、バイグラム展開との差分は語境界の厳密性で、複合語・派生形の識別で差が出る。
 
@@ -3230,7 +3196,7 @@ n3mcmcp-lite をレビューしてください。必要に応じて修正して�
 
 n3mcmcp-lite は記憶装置（Claude Code にはフック、ほかのアプリには MCP）として、また RAG として 10 点満点で何点ですか？
 記憶装置としての評価（保存・7 日 TTL・重複排除・親ドキュメント verbatim 契約）と
-RAG としての評価（ハイブリッド検索・CJK バイグラム・軽量リランカー・クロスエンコーダー・時間減衰・
+RAG としての評価（ハイブリッド検索・CJK バイグラム・軽量リランカー・時間減衰・
 自動 importance）を分けて、スコアカードを生成してください。
 ```
 
@@ -3250,7 +3216,7 @@ Opus が実際に CLI のコマンド（とテスト用フォルダでの MCP �
 > - 言語特化 embedding モデル（`multilingual-e5-large` 等）への切り替え
 > - HyDE などクエリ拡張技法（付録 A）
 >
-> 検索結果の再順位付けは、軽量の語彙リランカー（§3.6）と、CPU で動く小さなクロスエンコーダー（§3.14 の手順 5b）だけが入っています。大きなモデルや LLM による再順位付けは入っていません（付録 A）。
+> 検索結果の再順位付けは、軽量の語彙リランカー（§3.6）だけが入っています。クロスエンコーダー、大きなモデル、LLM による再順位付けは入っていません（付録 A）。
 >
 > 甘い採点は改善機会を失わせるため、厳格に評価してください。**スコアに関わらず、Opus に何が足りないかを具体的に指摘してもらい、改善点を必ず相談してください。**
 

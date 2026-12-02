@@ -2,6 +2,6 @@
 
 指示書のファイル名に、バージョン番号を入れました。
 
-新しいファイルは [`N3MemoryCore_v2.2.1_MCP_Spec_JP.md`](N3MemoryCore_v2.2.1_MCP_Spec_JP.md) です。
+新しいファイルは [`N3MemoryCore_v2.2.2_MCP_Spec_JP.md`](N3MemoryCore_v2.2.2_MCP_Spec_JP.md) です。
 
 このページは、古いリンクが切れないように置いてあるだけで、指示書の内容はありません。
