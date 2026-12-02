@@ -93,8 +93,8 @@ end
 return n
 """
 
-# The chunks of one parent document the rerank model reads (§3.14 step 7): its best-scored hit chunks.
-RERANK_DOC_CHUNKS = 3
+# The chunks of one parent document shown as its excerpt (§3.17): its best-scored hit chunks.
+DOC_HIT_CHUNKS = 3
 
 _RETURN_FIELDS = ["content", "timestamp", "timestamp_epoch", "owner_id", "local_id", "agent_name",
                   "session_id", "turn_id", "importance", "parent_id"]
@@ -730,13 +730,13 @@ class Database:
     def _resolve_parents(self, rows, docs):
         """Fold chunk hits into their parent documents; keep the best-scored hit per parent (rows must be
         sorted best first). Orphan chunks stay as single rows. A parent row keeps the texts of its best
-        RERANK_DOC_CHUNKS hit chunks in _rerank_texts: the rerank model reads them, not the whole parent."""
+        DOC_HIT_CHUNKS hit chunks in _hit_texts: the excerpt of a long parent is made from them."""
         hits = {}
         for r in rows:
             pid = r.get("parent_id") or ""
             if pid and pid in docs:
                 lst = hits.setdefault(pid, [])
-                if len(lst) < RERANK_DOC_CHUNKS and r.get("content") and r.get("content") not in lst:
+                if len(lst) < DOC_HIT_CHUNKS and r.get("content") and r.get("content") not in lst:
                     lst.append(r["content"])
         out = []
         seen = set()
@@ -755,7 +755,7 @@ class Database:
                 nr["chunk_count"] = d["chunk_count"]
                 nr["chunk_ids"] = d["chunk_ids"]
                 nr["turn_id"] = d["turn_id"] or r.get("turn_id", "")
-                nr["_rerank_texts"] = hits.get(pid) or [r.get("content", "")]
+                nr["_hit_texts"] = hits.get(pid) or [r.get("content", "")]
                 out.append(nr)
             else:
                 key = ("id", r["id"])
@@ -859,7 +859,7 @@ class Database:
         return out
 
     # The ranking values of a row: they stay with the position when rows are merged or moved.
-    _RANK_KEYS = ("score", "filter_score", "_base", "_cos", "_bm25", "_version_group", "rerank_score")
+    _RANK_KEYS = ("score", "filter_score", "_base", "_cos", "_bm25", "_version_group")
 
     def _collapse_identical(self, rows):
         """§3.14 step 6: one row per identical content, at the highest position. The ranking values stay
@@ -885,86 +885,6 @@ class Database:
                     merged.pop(k, None)
             out.append(merged)
         return out
-
-    @staticmethod
-    def _model_scores(model, query, rows):
-        """The rerank model's score of each row: a parent document row is scored by each of its hit chunks
-        (_rerank_texts) and keeps the highest; any other row by its content."""
-        pairs, owner = [], []
-        for i, r in enumerate(rows):
-            texts = r.get("_rerank_texts") if r.get("_doc") else None
-            for t in (texts or [r.get("content", "")]):
-                pairs.append(processor.rerank_text(t))
-                owner.append(i)
-        ce = processor.rerank_scores(model, query, pairs)
-        best = [None] * len(rows)
-        per_row = {}
-        for i, c, t in zip(owner, ce, pairs):
-            best[i] = c if best[i] is None else max(best[i], c)
-            per_row.setdefault(i, []).append((float(c), t))
-        for i, r in enumerate(rows):
-            if r.get("_doc") and r.get("_rerank_texts"):
-                order = sorted(range(len(per_row.get(i, []))), key=lambda k: -per_row[i][k][0])
-                texts = list(r["_rerank_texts"])
-                r["_evidence"] = [texts[k] for k in order if k < len(texts)] or texts
-        return best
-
-    def _cross_rerank(self, rows, query, no_model_wait):
-        """§3.14 step 7: reorder the first rerank_candidates rows by rerank_alpha × model score +
-        (1 − rerank_alpha) × score ÷ the top score among them (score holds time_decay and b_session, so
-        they still take part in the order). score and filter_score stay;
-        the model's score goes into rerank_score. Any failure keeps the rows as they were."""
-        cfg = self.cfg
-        if not cfg.get("rerank_enabled", True) or len(rows) < 2:
-            return rows
-        n = max(2, int(cfg.get("rerank_candidates", 20)))
-        head, rest = rows[:n], rows[n:]
-        processor.set_rerank_model(cfg.get("rerank_model"))
-        model = processor.get_reranker(no_wait=no_model_wait)
-        if model is None:
-            return rows
-        try:
-            alpha = float(cfg.get("rerank_alpha", 0.6))
-            q = processor.rerank_query_text(query, int(cfg.get("rerank_query_chars", 300)))
-            ce = self._model_scores(model, q, head)
-        except Exception as e:  # noqa: BLE001
-            print(f"[n3mc-lite] Warning: rerank skipped ({type(e).__name__}: {e})", file=sys.stderr)
-            return rows
-        top = max(r["score"] for r in head) or 1.0
-        blend = {id(r): alpha * c + (1 - alpha) * r["score"] / top for r, c in zip(head, ce)}
-        for r, c in zip(head, ce):
-            r["rerank_score"] = round(float(c), 6)
-        ordered = sorted(head, key=lambda r: (blend[id(r)], self._newest_key(r)), reverse=True)
-        if [id(r) for r in ordered] == [id(r) for r in head]:
-            return rows
-        out = ordered + rest
-        return self._version_order(out)
-
-    def _no_evidence(self, rows, query, no_model_wait):
-        """§3.14 step 8: True when the query asks for a fact and no row reaches evidence_floor() by the rerank
-        model. A single row (step 7 does not run for one) is scored here. No judgement when the rerank is
-        off, could not run, or failed."""
-        cfg = self.cfg
-        if not (cfg.get("evidence_gate_enabled", True) and cfg.get("rerank_enabled", True)):
-            return False
-        if not rows or not processor.is_fact_question(query):
-            return False
-        scored = [r["rerank_score"] for r in rows if "rerank_score" in r]
-        if not scored:
-            if len(rows) != 1:
-                return False
-            model = processor.get_reranker(no_wait=no_model_wait)
-            if model is None:
-                return False
-            try:
-                q = processor.rerank_query_text(query, int(cfg.get("rerank_query_chars", 300)))
-                s = self._model_scores(model, q, rows[:1])[0]
-            except Exception as e:  # noqa: BLE001
-                print(f"[n3mc-lite] Warning: evidence check skipped ({type(e).__name__}: {e})", file=sys.stderr)
-                return False
-            rows[0]["rerank_score"] = round(float(s), 6)
-            scored = [rows[0]["rerank_score"]]
-        return max(scored) < processor.evidence_floor(query, cfg)
 
     def search(self, query, limit=None, session_id=None, since=None, until=None, no_model_wait=False):
         """(normal rows, weak rows, model message or None). Rows: content, score, filter_score, id,
@@ -1026,18 +946,11 @@ class Database:
             top = max(r["filter_score"] for r in normal)
             normal = [r for r in normal if r.get("_version_group") or r["filter_score"] >= top * ratio]
         normal = self._collapse_identical(normal)                 # step 6
-        normal = self._cross_rerank(normal, q, no_model_wait)     # step 7
         normal = normal[:limit]
         min_results = int(cfg.get("min_results", 3))
         weak = []
-        if self._no_evidence(normal, q, no_model_wait):           # step 8
-            for r in normal[:max(0, min(min_results, limit))]:
-                r["_weak"] = True
-                r["_no_evidence"] = True
-                weak.append(r)
-            normal = []
         need = min(min_results, limit) - len(normal) - len(weak)
-        if need > 0 and min_results > 0 and q.strip():            # step 9
+        if need > 0 and min_results > 0 and q.strip():            # step 6
             shown = normal + weak
             taken = {r["id"] for r in shown}
             contents = {r.get("content", "") for r in shown}

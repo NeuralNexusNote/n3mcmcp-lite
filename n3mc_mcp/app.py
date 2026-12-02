@@ -52,9 +52,6 @@ def create_app(cfg, db, code_version, port=None, root=None):
     @asynccontextmanager
     async def lifespan(_app):
         processor.start_background_load()
-        if cfg.get("rerank_enabled", True):
-            processor.set_rerank_model(cfg.get("rerank_model"))
-            processor.start_rerank_background_load()
         yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

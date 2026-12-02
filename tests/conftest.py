@@ -130,9 +130,6 @@ def isolate(tmp_path, monkeypatch, request):
         monkeypatch.setattr(processor, "get_model", lambda no_wait=False: object())
         monkeypatch.setattr(processor, "model_unavailable_message", lambda: None)
         monkeypatch.setattr(processor, "start_background_load", lambda: False)
-        # Never load the real rerank model: the rerank is skipped unless a test gives its own fake model.
-        monkeypatch.setattr(processor, "get_reranker", lambda no_wait=False: None)
-        monkeypatch.setattr(processor, "start_rerank_background_load", lambda: False)
     if "real_server" not in request.keywords:
         monkeypatch.setattr(cli, "_request", _NoServer())
         monkeypatch.setattr(cli, "_request_shutdown", lambda port, root: "failed")
