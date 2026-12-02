@@ -385,6 +385,22 @@ than competing with it**.
 
 ---
 
+### Compared with note-based memory (Obsidian and similar)
+
+Another way to give Claude Code a memory is to let it read and write Markdown notes, such as an Obsidian vault. There are many variants; this compares the common form.
+
+| | Notes (Obsidian and similar) | N3MemoryCore |
+|---|---|---|
+| **Saving** | The AI or you write the notes; things get left out | In Claude Code, hooks save every message in full, automatically (over MCP in the desktop app, when the AI decides to save) |
+| **Recall** | Only when the AI decides to read the notes | In Claude Code, searched and injected automatically on every message (over MCP, when the AI decides to search) |
+| **Search** | Mostly word matching (some plugins add semantic search) | Semantic similarity plus word matching; finds matches across Japanese and English |
+| **How long it lasts** | Until you delete it | Deleted 7 days after it was saved (working memory) |
+| **What is kept** | Curated summaries that people can read and edit | The original messages and replies, viewed through commands |
+| **Context use** | Low, if short notes are read only when needed | Higher, as matches are injected every turn (capped at 9,500 characters) |
+| **Beyond conversations** | Documents and procedures can be kept too | Conversations only |
+
+**Recommended usage:** curated knowledge and documents people read → notes; the history of your conversations → N3MemoryCore. The two work together.
+
 ## Your Memory Stays on Machines You Control
 
 N3MC Lite keeps your memories in the Redis Stack you run: by default the one
