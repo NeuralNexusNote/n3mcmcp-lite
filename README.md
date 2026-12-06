@@ -53,6 +53,38 @@ instead (bonus), and for the Claude desktop app, see
 | changing settings | [Details](#details) |
 | stuck | [Troubleshooting](#troubleshooting), [Limits](#limits) |
 
+## ⚠️ Prerequisites
+
+| Item | Requirement |
+|---|---|
+| Python | 3.10 or higher |
+| Client | Claude Code (hooks), and/or the Claude desktop app or another MCP client (MCP) |
+| Redis Stack | Running on `localhost:6379` (or any URL set with `N3MC_REDIS_URL`) |
+| pip packages (installed automatically) | `mcp` (`>=1.0.0,<2.0.0`), `redis` (`<8.0.0`), `sentence-transformers`, `uuid-utils`, `platformdirs`, `numpy`, and from v2.0.0 `fastapi`, `uvicorn`, `pydantic`, `psutil` |
+| `uv` | Only for the plugin and the `uvx` form |
+| OS | Windows 11 or Linux. macOS is not a target |
+| Claude Code plan (Method A) | Generating from the specification needs Claude Code: Pro, Max, Ultra, Team or Enterprise, or a Console (pay-as-you-go API) account. The free plan does not include Claude Code |
+| Generation effort (Method A) | Claude Code writes the code on your PC from the specification: about 11,000 lines of Python, tests included (an example generated in our development environment; the count varies a little from run to run). Generating and testing that much code takes time and consumes a lot of usage (tokens). Your Claude Code usage limit is shared with the chat, so check how much is left before you start. Sonnet is recommended. On the Pro plan (the lowest paid plan), generation alone can reach the limit. If it stops at the limit, send "Please continue" in the same session after the limit resets; it carries on from where it stopped |
+
+> **Why no persistence flags on the docker line**: this build is
+> *deliberately volatile*. The resident server turns Redis persistence off
+> itself (`CONFIG SET appendonly no` and `CONFIG SET save ""`) when it
+> connects, so a manual re-enable is reverted on the next Lite run. The
+> `--save ""` argument is not put on the `docker run` line because its empty
+> string breaks in Windows PowerShell and cmd.exe quoting.
+>
+> **Use a dedicated Redis.** The server changes these settings only when the
+> Redis holds nothing but N3MC keys. If it finds other data, it leaves the
+> persistence settings alone and shows a `shared_redis` notice. N3MC Lite
+> also needs **Redis Stack** (RediSearch); with plain Redis every tool
+> answers with a hint to start Redis Stack.
+
+Without Redis, the hooks do not fail: they keep the text in `audit.log`
+only and show a notice telling you to start Redis Stack. Nothing is queued
+for resending.
+
+---
+
 ## What is this?
 
 `n3memorycore-mcp-lite` gives Claude short-lived memory across
@@ -252,38 +284,6 @@ for it: until the model is ready, the memory search uses keywords only and
 says so in a notice, and messages are saved without vectors, which are added
 later automatically. The MCP tools and the CLI wait up to 20 seconds for the
 model.
-
----
-
-## ⚠️ Prerequisites
-
-| Item | Requirement |
-|---|---|
-| Python | 3.10 or higher |
-| Client | Claude Code (hooks), and/or the Claude desktop app or another MCP client (MCP) |
-| Redis Stack | Running on `localhost:6379` (or any URL set with `N3MC_REDIS_URL`) |
-| pip packages (installed automatically) | `mcp` (`>=1.0.0,<2.0.0`), `redis` (`<8.0.0`), `sentence-transformers`, `uuid-utils`, `platformdirs`, `numpy`, and from v2.0.0 `fastapi`, `uvicorn`, `pydantic`, `psutil` |
-| `uv` | Only for the plugin and the `uvx` form |
-| OS | Windows 11 or Linux. macOS is not a target |
-| Claude Code plan (Method A) | Generating from the specification needs Claude Code: Pro, Max, Ultra, Team or Enterprise, or a Console (pay-as-you-go API) account. The free plan does not include Claude Code |
-| Generation effort (Method A) | Claude Code writes the code on your PC from the specification: about 11,000 lines of Python, tests included (an example generated in our development environment; the count varies a little from run to run). Generating and testing that much code takes time and consumes a lot of usage (tokens). Your Claude Code usage limit is shared with the chat, so check how much is left before you start. Sonnet is recommended. On the Pro plan (the lowest paid plan), generation alone can reach the limit. If it stops at the limit, send "Please continue" in the same session after the limit resets; it carries on from where it stopped |
-
-> **Why no persistence flags on the docker line**: this build is
-> *deliberately volatile*. The resident server turns Redis persistence off
-> itself (`CONFIG SET appendonly no` and `CONFIG SET save ""`) when it
-> connects, so a manual re-enable is reverted on the next Lite run. The
-> `--save ""` argument is not put on the `docker run` line because its empty
-> string breaks in Windows PowerShell and cmd.exe quoting.
->
-> **Use a dedicated Redis.** The server changes these settings only when the
-> Redis holds nothing but N3MC keys. If it finds other data, it leaves the
-> persistence settings alone and shows a `shared_redis` notice. N3MC Lite
-> also needs **Redis Stack** (RediSearch); with plain Redis every tool
-> answers with a hint to start Redis Stack.
-
-Without Redis, the hooks do not fail: they keep the text in `audit.log`
-only and show a notice telling you to start Redis Stack. Nothing is queued
-for resending.
 
 ---
 

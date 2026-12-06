@@ -32,6 +32,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - README (EN / JP): the prerequisites table now lists the Claude Code plan and the generation effort of Method A —
   about 11,000 lines of Python with the tests, which takes time and consumes a lot of usage (tokens). No change to
   the package.
+- README (EN / JP): the Prerequisites section comes right after the disclaimer, before the overview.
 
 ---
 
