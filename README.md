@@ -265,6 +265,8 @@ model.
 | pip packages (installed automatically) | `mcp` (`>=1.0.0,<2.0.0`), `redis` (`<8.0.0`), `sentence-transformers`, `uuid-utils`, `platformdirs`, `numpy`, and from v2.0.0 `fastapi`, `uvicorn`, `pydantic`, `psutil` |
 | `uv` | Only for the plugin and the `uvx` form |
 | OS | Windows 11 or Linux. macOS is not a target |
+| Claude Code plan (Method A) | Generating from the specification needs Claude Code: Pro, Max, Ultra, Team or Enterprise, or a Console (pay-as-you-go API) account. The free plan does not include Claude Code |
+| Generation effort (Method A) | Claude Code writes the code on your PC from the specification: about 11,000 lines of Python, tests included (an example generated in our development environment; the count varies a little from run to run). Generating and testing that much code takes time and consumes a lot of usage (tokens). Your Claude Code usage limit is shared with the chat, so check how much is left before you start. Sonnet is recommended. On the Pro plan (the lowest paid plan), generation alone can reach the limit. If it stops at the limit, send "Please continue" in the same session after the limit resets; it carries on from where it stopped |
 
 > **Why no persistence flags on the docker line**: this build is
 > *deliberately volatile*. The resident server turns Redis persistence off
