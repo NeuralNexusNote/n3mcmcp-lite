@@ -246,6 +246,8 @@ MCP のツールと CLI は、モデルを最大 20 秒待ちます。
 | pip パッケージ（自動で入る） | `mcp`（`>=1.0.0,<2.0.0`）、`redis`（`<8.0.0`）、`sentence-transformers`、`uuid-utils`、`platformdirs`、`numpy`。v2.0.0 からは `fastapi`、`uvicorn`、`pydantic`、`psutil` も |
 | `uv` | プラグインと `uvx` の形を使うときだけ |
 | OS | Windows 11 または Linux。macOS は対象外 |
+| Claude Code の契約（方法 A） | 指示書からの生成には Claude Code が要ります。Pro・Max・Ultra・Team・Enterprise のどれか、または Console（API の従量課金）。無料プランでは Claude Code を使えません |
+| 生成の手間（方法 A） | コードは、指示書をもとに Claude Code があなたの PC で作ります。作るのは、テストを含めて約 11,000 行の Python のコードです（開発環境で生成した例。生成のたびに少し変わります）。そのため、生成とテストに時間がかかり、使用量（トークン）を多く消費します。Claude Code の利用枠はチャットと共通の上限なので、始める前に残りを確かめてください。モデルは Sonnet を勧めます。Pro プラン（いちばん安い有料プラン）では、生成だけで上限に達することがあります。上限で止まったときは、上限が戻ってから同じセッションで「続けてください」と送ると、続きから作れます |
 
 > **docker のコマンドに永続化の引数を付けない理由**：この版は、*わざと揮発的*に作っています。
 > 常駐サーバーは、Redis に接続するときに、自分で永続化を切ります（`CONFIG SET appendonly no` と `CONFIG SET save ""`）。
