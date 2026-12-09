@@ -33,6 +33,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   about 11,000 lines of Python with the tests, which takes time and consumes a lot of usage (tokens). No change to
   the package.
 - README (EN / JP): the Prerequisites section comes right after the disclaimer, before the overview.
+- README (EN / JP): the top now gives what a reader needs before deciding — who it is for, what you get, what you do,
+  what it costs, where the memory lives, when it is not a fit, and the license — followed by the shortest way to
+  start. A table for choosing among the N3MemoryCore products is added. In the comparison with Free, the Free
+  column now says "every message and reply", "no expiry", and generation from the specification as the primary
+  setup. No change to the package or the specification.
+- PHILOSOPHY (EN / JP): generation from the specification is described as the primary way to install; the
+  package remains installable as before.
+- MODIFICATIONS: the plugin still registers the MCP server in Claude Code (`plugin.json` keeps `mcpServers`); the
+  statement that it no longer does is corrected.
 
 ---
 

@@ -2575,6 +2575,13 @@ pytest tests/ -v -k "not TestEmbedding"
 
 ---
 
+## Tests and completion criteria
+
+- After changing code, run the tests that cover the changed parts. When verification of the whole of §9 is requested, run everything up to the regression tests on the dedicated test Redis Stack (`N3MC_REDIS_TEST_URL`) and the real-model tests (the `slow` marker).
+- When a test fails, investigate the cause, fix it within the scope of the request, and run it again. Wait for a running test until it gives its result.
+- The work is complete when every required test passes. Skipped tests, expected failures and tests not run are not counted as passed.
+- The final report states the commands actually run, the numbers passed, failed and not run, and where the logs are. When something cannot be run because of the environment, it lists the unfinished items and the concrete reason.
+
 ## 10. Self-Evaluation (Evidence Report)
 
 > Once implementation is complete, the AI runs the following checks autonomously and reports each item at ⭐⭐⭐⭐⭐. This is not a post-generation one-shot scorecard: run the §9 pytest suite first and report its result. Per §9, a failing test does not block this sign-off (the Evidence Report is the pass/fail gate), but every failing test is named in the report. MCP Lite is judged on *best-in-class behavior given the Redis-Stack + 7-day-TTL constraint set*.

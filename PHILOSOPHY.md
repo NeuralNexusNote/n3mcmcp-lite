@@ -46,20 +46,22 @@ it is a different tool, not a crippled preview of Pro.
 
 ## Extending and Modifying the Code
 
-The Lite source in this repository is a **regular, installable Python
-package**. `pip install n3memorycore-mcp-lite` or a plain `git clone` →
-`pip install -e .` is enough — no regeneration step, no AI pipeline.
-Fork it, edit it, vendor it into your own project; nothing here assumes
-you will re-derive the code from a spec.
+The primary way to install Lite is to give the specification to an AI
+(Claude Code) and let it generate the code on your PC. The Lite source in
+this repository is the reference build of that specification, and it is
+also a **regular, installable Python package**:
+`pip install n3memorycore-mcp-lite` or a plain `git clone` →
+`pip install -e .` works as well. Fork it, edit it, vendor it into your own
+project.
 
-That said, a protocol specification ships alongside the code
-([`N3MemoryCore_v2.2.2_MCP_Spec_EN.md`](./N3MemoryCore_v2.2.2_MCP_Spec_EN.md)) for
-people who want to *modify* the server without breaking contracts — the
+The specification ships alongside the code
+([`N3MemoryCore_v2.2.2_MCP_Spec_EN.md`](./N3MemoryCore_v2.2.2_MCP_Spec_EN.md)) . It is what
+the code is generated from, and the reference for people who want to
+*modify* the server without breaking contracts — the
 RediSearch index layout, the hybrid ranking formula, the dedup
 thresholds, and the optional extension points (cross-encoder reranker,
 chunk-on-save, HyDE, Japanese morphological analysis) are documented
-there. Use it as reference when editing; ignore it if you just want to
-run the thing.
+there.
 
 ### Why hooks and MCP?
 
@@ -143,19 +145,20 @@ Lite 版です。Lite は Pro の機能制限版ではなく、**別の用途を
 
 ## コードの拡張・改造について
 
-本リポジトリの Lite 版ソースは、**普通のインストール可能な Python
-パッケージ**です。`pip install n3memorycore-mcp-lite` でも、素の
-`git clone` → `pip install -e .` でも動きます。AI による再生成は
-前提ではありません。**fork して編集、自分のプロジェクトに組み込む、
-そのまま使う — いずれも問題ありません。**
+Lite のメインの入れ方は、指示書を AI（Claude Code）に渡して、あなたの PC で
+コードを生成させる方法です。本リポジトリの Lite 版ソースは、その指示書の
+リファレンス実装で、**普通のインストール可能な Python パッケージ**でも
+あります。`pip install n3memorycore-mcp-lite` でも、素の
+`git clone` → `pip install -e .` でも動きます。**fork して編集、自分の
+プロジェクトに組み込む、そのまま使う — いずれも問題ありません。**
 
-なお、コードと一緒にプロトコル仕様書
+コードと一緒に指示書
 （[`N3MemoryCore_v2.2.2_MCP_Spec_JP.md`](./N3MemoryCore_v2.2.2_MCP_Spec_JP.md)）を
-同梱しています。これは「**契約を壊さずに改造したい人向けの参考資料**」
-です。RediSearch インデックスの構造、ハイブリッドランキング式、重複
+同梱しています。コードを生成する元であり、「**契約を壊さずに改造したい人向けの
+参考資料**」でもあります。RediSearch インデックスの構造、ハイブリッドランキング式、重複
 判定のしきい値、オプション拡張ポイント（クロスエンコーダ・リランカー、
 保存時チャンキング、HyDE、日本語形態素解析）がそこに記載されています。
-改造するなら参照してください — 普通に使うだけなら読まなくて結構です。
+改造するなら参照してください。
 
 ### なぜフックと MCP か
 
