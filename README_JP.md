@@ -2,9 +2,33 @@
 
 **Claude Code に、7 日で消える作業メモリを。同じ記憶を、Claude のデスクトップアプリでも。**
 
-Claude Code では、フックがすべてのメッセージと応答を保存し、関係のあるものを毎ターン呼び出します。ツールの呼び出しは要りません。
-Claude デスクトップアプリと、ほかの MCP 対応アプリは、MCP で同じ記憶を使います。
-記憶は、あなたが動かす Redis Stack に置きます。各エントリは、保存から 7 日で消えます。
+n3mcmcp-lite は、**Claude Code と、Claude のデスクトップアプリなど MCP 対応のアプリを使う人**のための、無償の作業メモリです。記憶は、あなたが動かす Redis Stack に置きます。各エントリは、保存から 7 日で消えます。
+
+- **Claude Code では、フックがすべてのメッセージと応答を保存し、関係のあるものを毎ターン呼び出します。** ツールの呼び出しは要りません。
+- **Claude のデスクトップアプリと、ほかの MCP 対応アプリは、MCP で同じ記憶を使います。** これらのアプリでは、保存するかどうかはモデルが決めます。
+- **7 日で消えるのは設計です。** 失敗した試みや捨てた設計が、次の作業に混ざりません。無償で、指示書もコードも公開しています（Apache License 2.0）。
+
+AI の記憶のうち、N3MC は**会話履歴**の層（いつ、どの会話で、何を話したかの記憶）を受け持ちます。CLAUDE.md などのいつも読み込む決まりや、外部ツールとの連携は受け持ちません。
+
+> A NeuralNexusNote™ product
+>
+> 🇺🇸 **[English README](./README.md)**
+> 🛡️ **[開発ポリシー](./PHILOSOPHY.md)**
+
+## 使う前に確かめてください
+
+| 項目 | 内容 |
+|---|---|
+| だれのためのものか | Claude Code と、Claude のデスクトップアプリなど MCP 対応のアプリを使う人。**Docker で Redis Stack を動かせること**が前提です |
+| 手に入るもの | 日本語と英語の**指示書**と、リファレンス実装のコード（このリポジトリ、PyPI の `n3memorycore-mcp-lite`、Claude Code のプラグイン）。無償です |
+| あなたがすること | Redis Stack を起動し、指示書を Claude Code に渡して、コードを生成する（メイン。約 30 分〜1 時間）。pip やプラグインで入れる方法もあります（おまけ） |
+| かかるもの | 指示書から生成するときは、AI の利用料（Claude Code の契約）。生成には、使用量（トークン）を多く使います（下の「事前準備」） |
+| 含まないもの | サポート、稼働の保証 |
+| 記憶の置き場所 | あなたが動かす Redis Stack（既定は自分の PC）。フックの入力の原文は、データフォルダの `audit.log` にも残り、こちらは 7 日で消えません（[詳しく](#記憶はあなたが管理するマシンに残ります)） |
+| 向かない場合 | 7 日より長く残る記憶が要る場合（N3MC Free か Pro 版）。Docker を使えない場合（N3MC Free）。くわしくは [Lite と Free、どちらを使うか](#lite-と-freeどちらを使うか)、[制限](#制限) |
+| ライセンス | Apache License 2.0（[LICENSE](./LICENSE)） |
+
+## 最短の始め方
 
 1. Redis Stack を起動する
 
@@ -27,17 +51,10 @@ pip やプラグインで入れる方法（おまけ）と Claude デスクト�
 > **⚠️ ご利用にあたって**
 >
 > - **ノーサポート・ノークレーム**: 本プロジェクトはサポートを提供していません。動作に関する問い合わせ・不具合報告・機能要望への対応は保証されません。すべて自己責任のもとでご利用ください。
-> - **自己責任**: 本システムはAIが生成したコードで動作します。導入によるデータの変化や不具合については、製作者は責任を負いかねます。
+> - **自己責任**: 本システムは AI が生成したコードで動作します。導入によるデータの変化や不具合については、法令で認められる範囲で、製作者は責任を負いかねます。
 > - **バックアップ**: 大切なプロジェクトで実行する前に、必ず現在の環境をバックアップしてください。
 
 > v1.12.2 から上げる方へ：既存の利用者にとって何が変わるかは、`CHANGELOG.md` の 2.0.0 にあります。
-
-> NeuralNexusNote™ プロダクト — **無償 Lite** 版。
-> Redis Stack を使う、揮発性のハイブリッド（ベクトル + BM25）メモリです。
-> 各エントリは 7 日で消えます。
->
-> 🇺🇸 **[English README](./README.md)**
-> 🛡️ **[開発ポリシー](./PHILOSOPHY.md)**
 
 **読む場所の案内**
 
@@ -113,6 +130,20 @@ Claude desktop app ─(MCP, stdio)─▶ n3mc-workingmemory ───┘
   Claude Code で話したことは、デスクトップアプリから見つかります。
   デスクトップアプリが保存したことは、Claude Code で見つかります。
 
+## N3MemoryCore シリーズの選び方
+
+| 製品 | 向いている使い方 | 記憶の置き場所・提供の形 |
+|---|---|---|
+| [`n3mc-free`](https://github.com/NeuralNexusNote/n3mc-free)（N3MC Free） | Claude Code に、消えない記憶を持たせる。初めての方はここから | 自分の PC（SQLite）。無償・公開（Apache License 2.0） |
+| [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite)（N3MC MCP Lite） | 7 日で消える作業メモリを、Claude Code と、Claude のデスクトップアプリなど MCP 対応のアプリで使う | 自分で動かす Redis Stack。無償・公開（Apache License 2.0） |
+| `n3mc-pro`（N3MC Pro） | 複数のプロジェクトで長く使う。今のプロジェクトの記憶を優先し、記録が増えても速く探し、前回の続きから始める | 自分の PC（SQLite）。有償・個人 1 人 |
+| `n3mcmcp-pro`（N3MC MCP Pro） | N3MC Pro の記憶を、Claude のデスクトップアプリからも使う | 自分の PC（SQLite）。有償・個人 1 人 |
+| `n3mc-pro-pg`（PostgreSQL・個人用） | 複数の PC や自分の AI エージェントの記憶を、自分のサーバー 1 台に置き、用途ごとに分ける | 自分のサーバー（PostgreSQL）。有償・個人 1 人 |
+| `n3mc-pro-pg-team`（PostgreSQL・組織用） | 1 社の中のチームで使う。各メンバーの非公開の記憶と、チームで共有する記憶を分ける | 社内のサーバー（PostgreSQL）。有償・1 法人 |
+| `n3mcmcp-pro-pg-team`（PostgreSQL・組織用 + MCP） | 上の組織用を、Claude のデスクトップアプリからも使う | 社内のサーバー（PostgreSQL）。有償・1 法人 |
+
+有償の製品で販売しているのは、指示書と付属文書です。コードは、購入者の Claude Code が指示書から作ります。価格は販売ページで確かめてください。
+
 ## Lite と Free、どちらを使うか
 
 無償の N3MemoryCore は 2 つあります。
@@ -121,10 +152,10 @@ Claude desktop app ─(MCP, stdio)─▶ n3mc-workingmemory ───┘
 | | **N3MC MCP Lite**（このリポジトリ） | **[N3MC Free](https://github.com/NeuralNexusNote/n3mc-free)** |
 |---|---|---|
 | 使えるアプリ | Claude Code（フック）と、Claude デスクトップアプリやほかの MCP 対応アプリ（MCP） | Claude Code だけ |
-| 保存されるもの | Claude Code：すべてのメッセージと応答を自動で（フック）。ほかのアプリ：AI が保存すると判断したもの（`save_memory`） | すべての発言を自動で（フック） |
-| 残る期間 | 7 日。過ぎると自動で消える | 自分で消すまで |
+| 保存されるもの | Claude Code：すべてのメッセージと応答を自動で（フック）。ほかのアプリ：AI が保存すると判断したもの（`save_memory`） | すべての発言と返答を自動で（フック） |
+| 残る期間 | 7 日。過ぎると自動で消える | 期限なし |
 | 必要なもの | Python 3.10 以上と Docker（Redis Stack） | Python 3.10 以上 |
-| 導入 | Redis Stack を起動し、プラグインを入れる（または `pip install` と `n3mc-lite --init`）。デスクトップアプリは、設定に MCP の入口を書く | `pip install n3memorycore-free` の後に `n3mc --init` |
+| 導入 | Redis Stack を起動し、指示書を Claude Code に渡して生成する（メイン）。プラグインや、`pip install` と `n3mc-lite --init` でも入れられる。デスクトップアプリは、設定に MCP の入口を書く | 指示書を Claude Code に渡して生成する（メイン）。`pip install n3memorycore-free` と `n3mc --init` でも入れられる |
 | 向いている使い方 | 短期の作業メモリ。Claude Code とデスクトップアプリで 1 つの記憶を共有する | Claude Code の長期記憶 |
 
 ---
@@ -212,7 +243,7 @@ MCP の登録は消しません。
 Windows でのふつうの場所は `%APPDATA%\Claude\claude_desktop_config.json` です。
 Microsoft Store 版のアプリは、別のフォルダに置くことがあります。
 `mcpServers` の下に項目を足します。すでにある項目は残します。
-保存したら、**アプリを完全に終了して、起動し直します**。
+保存したら、**アプリを完全に終了して、起動し直します**（タスクバーの右端の「^」から Claude のアイコンを右クリックして終了します）。
 
 pip で入れた場合：
 
@@ -440,7 +471,7 @@ CLI は、自動保存を促す一文を付けずに表示します。Claude Cod
 | `delete_memories_by_session` | `--delete-session <session_id>` | ある `session_id` の記憶をまとめて消す |
 | `repair_memory` | `--repair` | 索引がなければ作り直し、ベクトルのないレコードにベクトルを足す（1 回に 200 件まで） |
 
-- Claude Code では、`--search`、`--buffer`、`--list`、`--recall-thread`、`--repair`、`--stop` を事前に許可します（`permissions.allow`）。形は、pip では `python -m n3mc_mcp.cli` と `n3mc-lite`、プラグインでは `uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-lite` です。
+- Claude Code では、`--search`、`--buffer`、`--list`、`--recall-thread`、`--repair`、`--stop` を事前に許可します（`permissions.allow`）。形は `python -m n3mc_mcp.cli` と `n3mc-lite` です。プラグインが足すのは、MCP のツールの許可だけです。
 - **`--delete` と `--delete-session` は、事前に許可しません。** 元に戻せないので、Claude Code が毎回たずねます。
 - 手で実行する `--search` には、大きさの制限がありません。フックの塊と MCP の `search_memory` の結果は、`context_max_chars` に収めます。
 
@@ -500,7 +531,7 @@ Lite には、専用のデータフォルダ（`~/.n3mc-workingmemory`）、デ�
 - `n3mc-lite --init` は、ほかの製品のフックを残し、そのことを知らせます。
 - 2 つの製品のフックが入っていると、Claude は製品ごとに 1 つずつ `# Recalled Memory Context` の塊を受け取ります。それぞれの記憶から取り出したものです。
 - ほかの N3MC のサーバーが Lite のポートを使っているとき、Lite はそのサーバーを使わず、止めもしません。ベクトルなしで保存し、検索はしません。`port_conflict` の通知を出し、Lite に専用の `server_port` を与えるよう求めます。
-- 同じアプリに永続の N3MC の記憶が MCP でつながっているとき — `n3mc-pro`（N3MC MCP Pro）、`n3mc-pg`（その PostgreSQL 版）、`n3mc-longtermmemory`（以前の MCP Pro）— は、MCP の指示が Lite を作業メモリとして扱います。
+- 同じアプリに永続の N3MC の記憶が MCP でつながっているとき — 登録名が `n3mc-longtermmemory`、`n3mc-pro`、`n3mc-pg` のどれか（N3MC MCP Pro と、その PostgreSQL 版）— は、MCP の指示が Lite を作業メモリとして扱います。
 
 ## 制限
 

@@ -74,7 +74,7 @@ kept in [NOTICE](./NOTICE).
   `n3mc-lite-hook`, `n3mc-lite-stop-hook`, module `n3mc_mcp.cli`, rules file
   `n3mc-lite-behavior.md`, PID file `n3mc-lite.pid`.
 - **Plugin installation through `uvx`**: the hook entries take `--uvx`, and
-  the rules file and the permission rules then name the
+  the rules file then names the
   `uvx --from n3memorycore-mcp-lite==<version> n3mc-lite` form; the plugin's
   `uvx` commands are pinned to the package version. `--init` adds no hooks
   while the plugin is enabled.
@@ -113,6 +113,6 @@ mechanics of the thin MCP entry (§4.6, from N3MC MCP Pro v1.0.0 §4.6).
 
 ## Removed (relative to MCP Lite 1.12.2)
 
-- The plugin no longer registers the MCP server in Claude Code
-  (`plugin.json` has no `mcpServers`), and the specification's package
-  layout has no `examples/claude_code_mcp.json`: Claude Code uses the hooks.
+- The specification's package layout has no `examples/claude_code_mcp.json`.
+  The plugin still registers the MCP server `n3mc-workingmemory` in Claude
+  Code (`plugin.json` keeps `mcpServers`), as in 1.12.2.

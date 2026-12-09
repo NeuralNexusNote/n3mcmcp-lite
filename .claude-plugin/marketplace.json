@@ -1,8 +1,7 @@
 {
   "name": "neuralnexusnote",
   "owner": {
-    "name": "NeuralNexusNote",
-    "email": "arnolfjp019@gmail.com"
+    "name": "NeuralNexusNote"
   },
   "metadata": {
     "description": "Memory-focused MCP servers from NeuralNexusNote",
