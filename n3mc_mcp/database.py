@@ -768,8 +768,13 @@ class Database:
         if ratio > 0 and ranked:
             cut = max(r["filter_score"] for r in ranked) * ratio
             ranked = [r for r in ranked if r["filter_score"] >= cut or "_version_group" in r]
-        normal = collapse_identical(ranked)[:limit]
-        normal, ungrounded = self._grounding_split(query, normal)
+        shown = collapse_identical(ranked)
+        # Check every row, not only the first `limit`: a row moved to the weak matches leaves its
+        # place to the next row that holds the answer.
+        grounded, ungrounded = self._grounding_split(query, shown)
+        normal = grounded[:limit]
+        cutoff = {r["id"] for r in shown[:limit]}
+        ungrounded = [r for r in ungrounded if r["id"] in cutoff]
 
         weak = [dict(r, _weak=True) for r in ungrounded]
         wanted = min(cfg["min_results"], limit)

@@ -326,6 +326,15 @@ _EN_HEAD = re.compile(
     re.IGNORECASE)
 
 
+_JA_HEAD_SPLIT = re.compile(r"[のなをが]")
+_EN_PRONOUN = frozenset(("we", "you", "they", "i", "he", "she", "it"))
+_EN_AUX = frozenset(("is", "are", "was", "were", "do", "does", "did", "will", "would", "can", "could", "should",
+                     "has", "have", "had", "shall", "may", "might", "must"))
+_EN_WH = re.compile(r"^(?P<wh>who|whom|where|when|how\s+long|how\s+often|how\s+old)\s+(?P<rest>.+)$",
+                    re.IGNORECASE)
+_EN_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+#=/-]*")
+
+
 def _ja_terms(text: str) -> list:
     body = text.rstrip("？?!！。. ")
     question = text.rstrip().endswith(("？", "?", "か"))
@@ -333,23 +342,52 @@ def _ja_terms(text: str) -> list:
     topic = _JA_TOPIC.search(body)
     if topic and (_JA_INTERROGATIVE.search(body, topic.end()) or text.rstrip().endswith(("？", "?"))):
         phrase = body[: topic.start()]
+    elif text.rstrip().endswith(("？", "?")) and body.endswith("は") and len(body) > 1:
+        # "…のおやつは？": the topic marker follows hiragana, which _JA_TOPIC does not look behind.
+        phrase = body[:-1]
     else:
         # A bare noun phrase ("森下さんの電話番号") is left alone: in a hook it is as often a
         # request ("README の修正") as a question.
         phrase = ""
     terms = [t for t in _JA_RUN.findall(_JA_COUNTER.sub(" ", phrase)) if t not in _JA_SKIP]
+    tail = re.search(r"[ぁ-ゖ]+$", phrase)
+    if tail:
+        # A head noun written in hiragana ("好きなおやつ" → "おやつ") is asked about too.
+        head = _JA_HEAD_SPLIT.split(tail.group(0))[-1]
+        if len(head) >= 2:
+            terms.append(head)
     if not terms and not counters:
         return []
     return terms + [c for c in counters if c not in _JA_SKIP]
 
 
+def _en_wh_terms(rest: str) -> list:
+    """Words of "who approved X", "when is X", "how long are X kept", "when will we do X"."""
+    words = _EN_WORD.findall(rest)
+    if not words:
+        return []
+    if words[0].lower() in _EN_AUX:
+        aux = words[0].lower()
+        words = words[1:]
+        if words and words[0].lower() in _EN_PRONOUN:
+            words = words[2:]  # "when will we upgrade numpy": the subject and its verb are not asked about
+        elif aux in ("do", "does", "did") and len(words) >= 2:
+            words = words[:-1]  # "how long does the pipeline take": the verb may be worded otherwise
+        elif aux in ("is", "are", "was", "were") and len(words) >= 3 and re.search(r"(?:ed|en)$", words[-1]):
+            words = words[:-1]  # "where are the backups stored": the participle may be worded otherwise
+    return [w for w in words if w.lower() not in _EN_STOP and w.lower() not in _EN_PRONOUN]
+
+
 def _en_terms(text: str) -> list:
     body = re.sub(r"[?!.]+$", "", text.strip())
+    wh = _EN_WH.match(body)
+    if wh:
+        return _en_wh_terms(wh.group("rest"))
     match = _EN_HEAD.match(body)
     if not match:
         return []
     phrase = match.group("np") or match.group("np2") or ""
-    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9._+#=/-]*", phrase)
+    words = _EN_WORD.findall(phrase)
     if not words or words[0].lower() in _EN_NOT_NOUN:
         return []  # "What do you think …", "What should we …": not a question about a stored fact
     return [w for w in words if w.lower() not in _EN_STOP]
@@ -367,12 +405,50 @@ def asked_terms(query: str) -> list:
     return _en_terms(text)
 
 
+# The kind of value a question asks for. A row that has no value of that kind does not answer it.
+_NUMERAL = r"(?:[0-9]|[一二三四五六七八九十百千万億]|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|million|dozen|several|single|both)\b)"
+_TIME_UNIT = r"(?:秒|分|時間|日|週|か月|ヶ月|カ月|ケ月|月|年|泊|sec|second|minute|min|hour|hr|day|week|month|year|night)"
+_KIND_PATTERNS = {
+    "amount": re.compile(_NUMERAL),
+    "duration": re.compile(_NUMERAL + r"[\s,.]*" + _TIME_UNIT + r"|forever|永久|無期限|ずっと"),
+    "frequency": re.compile(r"毎|ごと|おき|回|\b(?:every|daily|weekly|monthly|yearly|annually|hourly|nightly|once|twice|per|times)\b"
+                            r"|" + _NUMERAL + r"[\s,.]*" + _TIME_UNIT),
+    "time": re.compile(r"[0-9]\s*(?:時|日|月|年|:|am\b|pm\b|st\b|nd\b|rd\b|th\b)|曜|今日|明日|昨日|明後日|今週|来週|先週|今月|来月|先月|今年|来年|去年|昨年|毎|朝|昼|夜|午前|午後|春|夏|秋|冬|"
+                       r"\b(?:today|tomorrow|yesterday|tonight|next|last|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+                       r"january|february|march|april|may|june|july|august|september|october|november|december|"
+                       r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|morning|afternoon|evening|night|noon|midnight|weekend|weekly|daily|monthly|q[1-4])\b"),
+}
+# "名前" / "name" is answered by a naming phrase ("コロという柴犬", "a dog called Koro").
+_NAMING = re.compile(r"という|って名|と呼|名前|名は|名を|\b(?:named|called|name|names)\b")
+
+
+def asked_kind(query: str):
+    """"amount", "duration", "frequency", "time" or None: what kind of value the question asks for."""
+    text = normalize_text(query or "").strip().lower()
+    if re.search(r"いつまで|何日間|何年間|何か月|何ヶ月|どのくらいの期間|^how\s+long\b", text):
+        return "duration"
+    if re.search(r"頻度|何回|^how\s+often\b", text):
+        return "frequency"
+    if re.search(r"いくつ|いくら|^how\s+(?:many|much|old)\b", text):
+        return "amount"
+    if re.search(r"いつ|何時|何日|何月|何年|^when\b", text):
+        return "time"
+    return None
+
+
 def _term_in(term: str, lowered: str) -> bool:
     term = term.lower()
+    if term in ("名前", "name", "called", "named"):
+        return _NAMING.search(lowered) is not None
     if not term.isascii():
         return term in lowered
-    # ASCII words match at a word start ("node" finds "nodes", "ip" does not find "ship").
-    stems = [term] + ([term[:-1]] if len(term) > 3 and term.endswith("s") else [])
+    # ASCII words match at a word start ("node" finds "nodes", "ip" does not find "ship");
+    # "launching", "approved" and "owns" match by their stem ("launch", "approv", "own").
+    stems = [term]
+    for suffix in ("ing", "ed", "es", "s"):
+        if term.endswith(suffix) and len(term) - len(suffix) >= 3:
+            stems.append(term[: -len(suffix)])
+            break
     return any(re.search(r"(?<![a-z0-9])" + re.escape(s), lowered) for s in stems)
 
 
@@ -382,7 +458,8 @@ def _cjk_share(text: str) -> float:
 
 
 def is_grounded(terms: list, content: str, query: str = "") -> bool:
-    """Every asked word appears in the record (NFKC, case-insensitive).
+    """Every asked word appears in the record (NFKC, case-insensitive), and the record holds a
+    value of the kind the question asks for (a number for "how many", a time for "when", …).
 
     Words cannot be compared across languages: an English question against a record
     written mostly in CJK, or a CJK word against a record with no CJK at all, is not
@@ -392,7 +469,10 @@ def is_grounded(terms: list, content: str, query: str = "") -> bool:
     if query and not any(_is_cjk(ch) for ch in query) and _cjk_share(lowered) >= 0.3:
         return True
     has_cjk = any(_is_cjk(ch) for ch in lowered)
-    return all(_term_in(t, lowered) for t in terms if has_cjk or not any(_is_cjk(ch) for ch in t))
+    if not all(_term_in(t, lowered) for t in terms if has_cjk or not any(_is_cjk(ch) for ch in t)):
+        return False
+    kind = asked_kind(query) if query else None
+    return kind is None or _KIND_PATTERNS[kind].search(lowered) is not None
 
 
 # ── time bounds ──────────────────────────────────────────────────────────────

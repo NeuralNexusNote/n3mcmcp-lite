@@ -390,8 +390,61 @@ class TestPrevReplyTime:
         assert text == "a" and abs(when - cli._epoch(stamp)) < 1e-6
         for offset in (-100, -50, -10):
             self.reply_line(offset)
-        assert cli._stop_audit_epoch("sess", "reply", not_before=time.time() - 60) < time.time() - 40
+        assert cli._stop_audit_epoch("sess", "reply", t=time.time() - 52) < time.time() - 40
         assert cli._stop_audit_epoch("sess", "reply") > time.time() - 20
+
+    def test_only_one_stop_line_can_match(self):
+        now = time.time()
+        self.reply_line(-100, "OK")
+        self.reply_line(-90, "OK, next topic")
+        assert cli._stop_audit_epoch("sess", "OK", t=now - 101) is not None
+        assert cli._stop_audit_epoch("sess", "OK", t=now - 94) is None  # first line after t is another reply
+        assert cli._stop_audit_epoch("sess", "OK") is None  # the newest line is another reply
+        assert cli._stop_audit_epoch("sess", "OK", t=now - 200) is None  # logged too late for this reply
+
+
+@pytest.mark.parametrize("through_server", [True, False])
+class TestStaleReplyNotRevived:
+    """A reply past its 7 days is not given new days by another turn's Stop line."""
+
+    def run(self, request, monkeypatch, capsys, tmp_path, through_server, stop_text, reply="OK", age=8 * 86400):
+        if through_server:
+            request.getfixturevalue("served")
+        else:
+            monkeypatch.setattr(cli, "ensure_server", lambda *a, **k: False)
+        if stop_text is not None:
+            paths.audit_append({"ts": iso(-30), "hook": "Stop",
+                                "payload": {"session_id": "sess", "last_assistant_message": stop_text}})
+        path = transcript(tmp_path, user("old question"), assistant(reply, timestamp=iso(-age)))
+        submit(monkeypatch, capsys, "now", transcript=path)
+
+    @pytest.mark.parametrize("stop_text", [None, "OK, next topic", "OK", " OK \n"])
+    def test_expired(self, request, rconn, monkeypatch, capsys, tmp_path, through_server, stop_text):
+        self.run(request, monkeypatch, capsys, tmp_path, through_server, stop_text)
+        assert contents(rconn) == ["[user] now"]
+        assert not [k for k in rconn.keys("doc*")]
+
+    def test_expired_document(self, request, rconn, monkeypatch, capsys, tmp_path, through_server):
+        long = "OK. " * 400
+        self.run(request, monkeypatch, capsys, tmp_path, through_server, long, reply=long)
+        assert contents(rconn) == ["[user] now"] and rconn.keys("doc*") == []
+
+    def test_in_time_reply_still_recovered(self, request, rconn, monkeypatch, capsys, tmp_path, through_server):
+        self.run(request, monkeypatch, capsys, tmp_path, through_server, None, age=3600)
+        assert contents(rconn) == ["[claude] OK", "[user] now"]
+        row = records(rconn)[0]
+        assert 601100 < rconn.ttl("mem:" + row["id"].decode()) <= 601200
+
+    def test_stop_resend_is_one_record(self, request, rconn, monkeypatch, capsys, tmp_path, through_server):
+        if through_server:
+            request.getfixturevalue("served")
+        else:
+            monkeypatch.setattr(cli, "ensure_server", lambda *a, **k: False)
+        submit(monkeypatch, capsys, "q1")
+        stop_turn(monkeypatch, "a1")
+        stop_turn(monkeypatch, "a1")
+        submit(monkeypatch, capsys, "q2", transcript=transcript(tmp_path, user("q1"), assistant("a1")))
+        assert contents(rconn).count("[claude] a1") == 1
 
 
 class TestFixedDeadline:

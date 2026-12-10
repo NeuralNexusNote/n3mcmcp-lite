@@ -56,6 +56,8 @@ START_WAIT = 60
 AUDIT_ROTATE_BYTES = 50 * 1024 * 1024
 AUDIT_TAIL_BYTES = 2 * 1024 * 1024
 TRANSCRIPT_TAIL_BYTES = 5 * 1024 * 1024
+STOP_EARLY_SECONDS = 5
+STOP_LATE_SECONDS = 60
 SYSTEM_PROMPT_PREFIXES = ("<task-notification>", "<agent-message from=", "<system-reminder>")
 
 _popen = subprocess.Popen  # tests replace this: no test may start a real server by accident
@@ -798,13 +800,19 @@ def _last_assistant_entry(path: str, prompt: str):
     return None
 
 
-def _stop_audit_epoch(session_id: str, text: str, not_before: float = None):
-    """When the Stop hook logged this reply (newest, or earliest from not_before on)."""
+def _stop_audit_epoch(session_id: str, text: str, t: float = None):
+    """When the Stop hook logged this reply, or None when that line cannot be identified.
+
+    Only one Stop line of the session can belong to the reply: the first one at or after
+    ``t - STOP_EARLY_SECONDS`` (with the transcript time ``t``), or the newest one (without it).
+    It is used only when its text is exactly the reply's and, with ``t``, it was logged no later
+    than ``t + STOP_LATE_SECONDS``; another turn's Stop line never decides the time.
+    """
     try:
         lines = _tail_lines(paths.audit_log_path(), AUDIT_TAIL_BYTES)
     except OSError:
         return None
-    found = []
+    stops = []
     for raw in lines:
         if b'"Stop"' not in raw:
             continue
@@ -815,17 +823,23 @@ def _stop_audit_epoch(session_id: str, text: str, not_before: float = None):
         payload = record.get("payload") if isinstance(record, dict) else None
         if record.get("hook") != "Stop" or not isinstance(payload, dict):
             continue
-        reply = payload.get("last_assistant_message")
-        if (payload.get("session_id") or "") != session_id or not isinstance(reply, str):
-            continue
-        if text not in processor.sanitize_surrogates(reply):
+        if (payload.get("session_id") or "") != session_id:
             continue
         stamp = _epoch(record.get("ts"))
-        if stamp is not None:
-            found.append(stamp)
-    if not_before is None:
-        return max(found, default=None)
-    return min((s for s in found if s >= not_before), default=None)
+        if stamp is None:
+            continue
+        reply = payload.get("last_assistant_message")
+        stops.append((stamp, processor.sanitize_surrogates(reply).strip() if isinstance(reply, str) else None))
+    if t is None:
+        chosen = max(stops, key=lambda s: s[0], default=None)
+    else:
+        later = [s for s in stops if s[0] >= t - STOP_EARLY_SECONDS]
+        chosen = min(later, key=lambda s: s[0], default=None)
+        if chosen is not None and chosen[0] > t + STOP_LATE_SECONDS:
+            return None
+    if chosen is None or chosen[1] != text.strip():
+        return None
+    return chosen[0]
 
 
 def _save_previous_reply(cfg: dict, ready: bool, transcript, prompt: str, session_id: str) -> None:
@@ -842,7 +856,7 @@ def _save_previous_reply(cfg: dict, ready: bool, transcript, prompt: str, sessio
     reply, stamp = entry
     turn_id = _turn_id_for(session_id)
     if stamp is not None:
-        logged = _stop_audit_epoch(session_id, reply, not_before=stamp - 5)
+        logged = _stop_audit_epoch(session_id, reply, t=stamp)
         written_at = stamp if logged is None else logged
     else:
         written_at = _stop_audit_epoch(session_id, reply)
