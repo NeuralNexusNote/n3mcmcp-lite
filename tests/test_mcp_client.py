@@ -231,6 +231,8 @@ class TestThinStart:
         started = time.monotonic()
         server._start_in_background()
         assert time.monotonic() - started < 1
+        while not calls and time.monotonic() - started < 5:  # the background thread is inside ensure_server
+            time.sleep(0.01)
         release.set()
         run_tool("list_memories")
         run_tool("list_memories")

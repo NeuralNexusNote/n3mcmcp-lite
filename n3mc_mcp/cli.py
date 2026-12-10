@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import socket
@@ -481,15 +482,32 @@ def _server_cwd() -> str:
     return paths.data_dir()
 
 
+def _pid_file_is_stale() -> bool:
+    """True when the PID file does not belong to a server of this folder that is still alive."""
+    exists, pid, mtime = _read_pid_file()
+    fresh = time.time() - mtime < START_WAIT
+    if not exists or pid is None:
+        return not fresh
+    try:
+        import psutil  # noqa: F401
+    except ImportError:
+        return not fresh
+    return not _is_own_server_process(pid)
+
+
 def _start_server(cfg: dict, max_wait: float = START_WAIT) -> bool:
     if _start_failed_recently():
         return _without_server(_failed_reason())
     paths.ensure_data_dir()
-    try:
-        with open(paths.pid_path(), "x", encoding="utf-8"):
-            pass
-    except FileExistsError:
-        return _wait_for_start(cfg, max_wait)
+    for first_try in (True, False):
+        try:
+            with open(paths.pid_path(), "x", encoding="utf-8"):
+                break
+        except FileExistsError:
+            if first_try and _pid_file_is_stale():
+                _remove(paths.pid_path())
+                continue
+            return _wait_for_start(cfg, max_wait)  # another process is starting the server
 
     command = [*paths.python_cmd(), "-m", "n3mc_mcp.cli", "--run-server"]
     environment = dict(os.environ, N3MC_DATA_DIR=paths.data_dir())
@@ -982,8 +1000,6 @@ _CLI_FORM_PATTERNS = (r'(?:"[^"\n]*"|[^\s`]+) -m n3mc_mcp\.cli', r"uvx --from n3
 
 
 def _ensure_rules_md(project: str, uvx: bool) -> None:
-    import re
-
     command = (f"uvx --from n3memorycore-mcp-lite=={__version__} n3mc-lite" if uvx
                else f"{shell_path(sys.executable)} -m n3mc_mcp.cli")
     content = _RULES_MD_TEMPLATE.replace("{cli}", command)
@@ -1157,8 +1173,10 @@ def _merge_hooks(hooks: dict) -> None:
                     own.append(hook)
                 elif isinstance(command, str) and "n3mc" in command:
                     print(f"Another N3MC hook is registered for {event} and was left in place: {command}")
-        if wanted["command"].startswith('"'):
-            print(f"The hook command for {event} starts with a quote because {wanted['command']} contains a space "
+        quoted = re.match(r'"((?:\\.|[^"\\])*)"', wanted["command"])
+        if quoted:
+            path = re.sub(r"\\(.)", r"\1", quoted.group(1))
+            print(f"The hook command for {event} starts with a quote because {path} contains a space "
                   "or another character the shell treats specially; if the hook does not run, install Python into "
                   "a folder without such characters.")
         if own == [wanted]:
@@ -1221,7 +1239,10 @@ def init() -> int:
 
     before = json.dumps(settings, sort_keys=True)
     plugins = settings.get("enabledPlugins")
-    plugin = isinstance(plugins, dict) and plugins.get(PLUGIN_KEY) is True
+    if isinstance(plugins, dict) and plugins.get(PLUGIN_KEY) is True:
+        print("The n3mc-workingmemory plugin is enabled: Claude Code also uses the MCP entry of the PyPI package "
+              f"(n3memorycore-mcp-lite=={__version__}). The hooks and the MCP tools work together when both run the "
+              "same code.")
     hooks = dict(hooks)
     _merge_hooks(hooks)
     allow = list(permissions.get("allow", []))
@@ -1234,10 +1255,6 @@ def init() -> int:
             shutil.copy2(settings_path, f"{settings_path}.bak-n3mc-lite-{datetime.now():%Y%m%d%H%M%S}")
         config.replace_file(settings_path, (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     _report_mcp_registrations()
-    if plugin:
-        print("The n3mc-workingmemory plugin is enabled: Claude Code also uses the MCP entry of the PyPI package "
-              f"(n3memorycore-mcp-lite=={__version__}). The hooks and the MCP tools work together when both run the "
-              "same code.")
     print(f"N3MC Lite hooks registered in {settings_path}. Saving starts with the next Claude Code session.")
     return 0
 

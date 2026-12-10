@@ -64,7 +64,9 @@ class TestInit:
         monkeypatch.setattr(cli.sysconfig, "get_path", lambda *a: str(folder))
         monkeypatch.setattr(cli, "_short_path", lambda p: "")
         cli.main(["--init"])
-        assert commands("Stop")[0].startswith('"') and "starts with a quote" in capsys.readouterr().out
+        assert commands("Stop")[0].startswith('"')
+        path = (folder / "n3mc-lite-stop-hook.exe").as_posix()
+        assert f"The hook command for Stop starts with a quote because {path} contains a space" in capsys.readouterr().out
         cli.main(["--init"])
         assert len(commands("Stop")) == 1
 
@@ -127,6 +129,14 @@ class TestPluginEnabled:
         out = capsys.readouterr().out
         assert f"The n3mc-workingmemory plugin is enabled" in out and f"=={__version__}" in out
         assert commands("Stop")
+        assert out.index("plugin is enabled") < out.index("N3MC Lite hooks registered")
+
+    def test_message_comes_before_the_hook_notices(self, capsys):
+        write_settings({"enabledPlugins": {"n3mc-workingmemory@neuralnexusnote": True},
+                        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "n3mc-stop-hook"}]}]}})
+        cli.main(["--init"])
+        out = capsys.readouterr().out
+        assert out.index("plugin is enabled") < out.index("Another N3MC hook")
 
 
 class TestPluginRegistersMcp:

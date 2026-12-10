@@ -127,6 +127,17 @@ class TestServerStart:
         assert not cli.ensure_server(cfg, max_wait=0) and os.path.exists(paths.pid_path())
 
 
+    def test_leftover_pid_file_does_not_block_the_replacement(self, cfg, monkeypatch):
+        """A stale server was stopped but its PID file stayed behind."""
+        with open(paths.pid_path(), "w") as f:
+            f.write("999999")
+        spawned = []
+        monkeypatch.setattr(cli, "_popen", lambda *a, **k: spawned.append(1) or Process())
+        monkeypatch.setattr(cli, "_is_own_server_process", lambda pid: False)
+        assert not cli._start_server(cfg, 0) and spawned == [1]
+        assert open(paths.pid_path()).read() == "4321"
+
+
 class TestServerCwd:
     def test_data_folder(self, cfg, monkeypatch, tmp_path):
         calls = []
