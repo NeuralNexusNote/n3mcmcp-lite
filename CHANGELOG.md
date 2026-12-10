@@ -7,7 +7,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
-## [2.2.2] — Unreleased
+## [2.3.0] — 2026-12-10
 
 ### Removed
 - **The CPU cross-encoder rerank (specification §3.14, step 5b) and the judgement that gives no normal rows for a

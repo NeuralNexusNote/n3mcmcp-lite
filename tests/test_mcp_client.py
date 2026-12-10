@@ -36,7 +36,7 @@ class TestThinNames:
         text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
         for name in ("n3mc-workingmemory", "n3mc-mcp-lite", "n3memorycore-mcp-lite"):
             assert f'{name} = "n3mc_mcp.__main__:run"' in text
-        assert 'version = "2.2.2"' in text and '"mcp>=1.0.0,<2.0.0"' in text
+        assert 'version = "2.3.0"' in text and '"mcp>=1.0.0,<2.0.0"' in text
         assert server.build_server().name == "n3mc-workingmemory"
 
 
@@ -45,11 +45,11 @@ class TestThinTools:
         assert asyncio.run(server.list_tools()) is TOOLS and len(TOOLS) == 7
         built = server.build_server()
         options = built.create_initialization_options()
-        assert options.instructions == INSTRUCTIONS and options.server_version == "2.2.2"
+        assert options.instructions == INSTRUCTIONS and options.server_version == "2.3.0"
         assert options.capabilities.tools.listChanged is False
 
     def test_matches_the_spec(self):
-        spec = (REPO / "N3MemoryCore_v2.2.2_MCP_Spec_EN.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        spec = (REPO / "N3MemoryCore_v2.3.0_MCP_Spec_EN.md").read_text(encoding="utf-8").replace("\r\n", "\n")
         assert "`````text\n" + INSTRUCTIONS + "`````" in spec
         for tool in TOOLS:
             assert f'name="{tool.name}"' in spec
@@ -285,7 +285,7 @@ class TestThinNoModel:
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         first, second = replies
-        assert first["result"]["serverInfo"] == {"name": "n3mc-workingmemory", "version": "2.2.2"}
+        assert first["result"]["serverInfo"] == {"name": "n3mc-workingmemory", "version": "2.3.0"}
         assert first["result"]["protocolVersion"] == "2025-06-18" and first["result"]["instructions"] == INSTRUCTIONS
         assert len(second["result"]["tools"]) == 7 and rest == b""
 

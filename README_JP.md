@@ -1,4 +1,4 @@
-# N3MemoryCore MCP Lite (n3mcmcp-lite) v2.2.2
+# N3MemoryCore MCP Lite (n3mcmcp-lite) v2.3.0
 
 **Claude Code に、7 日で消える作業メモリを。同じ記憶を、Claude のデスクトップアプリでも。**
 
@@ -37,9 +37,9 @@ AI の記憶のうち、N3MC は**会話履歴**の層（いつ、どの会話�
    ```
 
 2. エクスプローラーで、空のフォルダを 1 つ作る（例：`C:\Users\<あなたの名前>\n3mcmcp-lite`）
-3. 指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` をそのフォルダに入れる（ほかには何も入れない）
+3. 指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` をそのフォルダに入れる（ほかには何も入れない）
 4. そのフォルダで Claude Code を開く：Claude のデスクトップアプリで **Code** タブを開き、**+ New** で新しいセッションを始め、**Local** を選び、**Open folder…** でそのフォルダを選ぶ（ターミナルでは、そのフォルダに移って `claude` を起動する）
-5. 「この指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と頼む
+5. 「この指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と頼む
 6. 終わったら、Claude Code を再起動する（ウィンドウを閉じるだけでは足りないことがあります。タスクバーの右端の「^」から Claude のアイコンを右クリックして終了するか、Windows から一度サインアウトしてください）
 
 再起動のあとは、同じセッションを開いて「再起動しました」と送ってください。記憶が働いているかを Claude Code が確かめ、次にすることを案内します。
@@ -186,9 +186,9 @@ N3MC シリーズは「指示書が先」です。
 
 1. **Redis Stack を起動する**（上の [Step 1](#step-1--redis-stack-を起動)）。
 2. **フォルダを作る**:エクスプローラーで、空のフォルダを 1 つ作ります(例:`C:\Users\<あなたの名前>\n3mcmcp-lite`)。コードはこのフォルダに作られ、セットアップのあとも使い続けます。あとで消したり動かしたりしないでください。
-3. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
+3. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
 4. **そのフォルダで Claude Code を開く**:Claude のデスクトップアプリで、サイドバー上部の **Code** タブを開き、**+ New** で新しいセッションを始めます。プロンプト欄の下の行で、環境は **Local** を選び、その横のフォルダの欄で **Open folder…** を選んで、2 のフォルダを選びます。(ターミナルで使うときは、そのフォルダに移って `claude` を起動します。)
-5. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
+5. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
 
 AI は、最初にフォルダ・Python・Redis を確かめます。
 そのあと、パッケージを生成し、`pip install -e .` を実行します。
@@ -215,7 +215,7 @@ Claude Code の中で実行します。
 ```
 
 プラグインは、v1.12.2 と同じく、Claude Code に MCP サーバー `n3mc-workingmemory` を登録します。
-`uvx --from n3memorycore-mcp-lite==2.2.2 …` で動きます。
+`uvx --from n3memorycore-mcp-lite==2.3.0 …` で動きます。
 この版の番号は、パッケージの版に合わせて固定されています。
 `SessionStart` のフックが、記憶のツールを事前に許可します。
 
@@ -268,7 +268,7 @@ pip で入れた場合：
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"],
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.0", "n3mc-workingmemory"],
       "env": {
         "N3MC_AGENT_NAME": "claude-desktop"
       }
@@ -575,7 +575,7 @@ Lite は 3 つとも使います。ツールの応答の最後には、いつも
 
 ## 詳しい仕様
 
-設定（`config.json`）、検索の並べ方、多言語の扱い、文字コードの安全策、開発と改造の方法は、指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` に書いてあります。版ごとの変更は `CHANGELOG.md` を見てください。
+設定（`config.json`）、検索の並べ方、多言語の扱い、文字コードの安全策、開発と改造の方法は、指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` に書いてあります。版ごとの変更は `CHANGELOG.md` を見てください。
 
 ## アンインストール
 

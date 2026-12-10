@@ -197,5 +197,5 @@ class TestRulesFile:
         assert not any(k.startswith("rules_md_edited:") for k in cli._read_notices())
 
     def test_matches_the_english_spec(self):
-        spec = (REPO / "N3MemoryCore_v2.2.2_MCP_Spec_EN.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        spec = (REPO / "N3MemoryCore_v2.3.0_MCP_Spec_EN.md").read_text(encoding="utf-8").replace("\r\n", "\n")
         assert "````markdown\n" + cli._RULES_MD_TEMPLATE + "````" in spec

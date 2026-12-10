@@ -78,7 +78,7 @@ Output goes to `dist/`. The wheel is `py3-none-any` (pure Python).
 
 ## 4. Coding conventions
 
-- **Spec is the contract**: `N3MemoryCore_v2.2.2_MCP_Spec_EN.md` (and JP) define
+- **Spec is the contract**: `N3MemoryCore_v2.3.0_MCP_Spec_EN.md` (and JP) define
   the wire-level behavior. If you change observable behavior, update
   the spec in the same PR.
 - **No silent embedding-model swaps**: `intfloat/multilingual-e5-base` and the
@@ -182,7 +182,7 @@ python -m twine check dist/*
 
 ### 4. コーディング規約
 
-- **仕様書が契約**：`N3MemoryCore_v2.2.2_MCP_Spec_JP.md`（および EN）が外向き
+- **仕様書が契約**：`N3MemoryCore_v2.3.0_MCP_Spec_JP.md`（および EN）が外向き
   挙動を定義する。観測可能な挙動を変えたら同じ PR で仕様書も更新。
 - **埋め込みモデルの暗黙差し替え禁止**：`intfloat/multilingual-e5-base` と
   768 次元 FLAT ベクトルインデックスは pin。変更にはメジャー版バンプと
