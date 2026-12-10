@@ -1,91 +1,97 @@
-"""The data folder and its files (spec §7), the legacy config location, the child Python command.
+"""The data folder (~/.n3mc-workingmemory) and its files (spec §7).
 
-Every path is computed when it is asked for, from ``N3MC_DATA_DIR`` (or ``~/.n3mc-workingmemory``),
-so that a test that points ``N3MC_DATA_DIR`` at a temporary folder moves all of them at once.
+Every path is a function that reads N3MC_DATA_DIR when it is called, so no
+module keeps a stale copy. This module must stay light: the hook entries and
+the MCP thin client import it.
 """
-import datetime
 import json
 import os
 import re
+import threading
+from datetime import datetime, timezone
 
-DATA_DIR_NAME = ".n3mc-workingmemory"
-APP_NAME = "n3mc-workingmemory"
+DEFAULT_DIR_NAME = ".n3mc-workingmemory"
+_AUDIT_LOCK = threading.Lock()
 
-CONFIG_NAME = "config.json"
-PID_NAME = "n3mc-lite.pid"
-SERVER_LOG_NAME = "server.log"
-START_FAILED_NAME = "server_start_failed"
-NOTICES_NAME = "notices.json"
-AUDIT_NAME = "audit.log"
-# The hook entry puts the time of its audit.log line here for its child steps (§3.3, §12.2).
-AUDIT_TS_ENV = "N3MC_AUDIT_TS"
+
+def default_data_dir() -> str:
+    return os.path.join(os.path.expanduser("~"), DEFAULT_DIR_NAME)
 
 
 def data_dir() -> str:
-    """The data folder: N3MC_DATA_DIR (made absolute) or ~/.n3mc-workingmemory."""
-    env = os.environ.get("N3MC_DATA_DIR", "").strip()
-    if env:
-        return os.path.abspath(os.path.expanduser(env))
-    return os.path.join(os.path.expanduser("~"), DATA_DIR_NAME)
-
-
-def data_dir_norm() -> str:
-    return os.path.normcase(os.path.abspath(data_dir()))
+    override = os.environ.get("N3MC_DATA_DIR")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.abspath(default_data_dir())
 
 
 def ensure_data_dir() -> str:
-    d = data_dir()
-    os.makedirs(d, exist_ok=True)
-    return d
+    folder = data_dir()
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def same_path(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _file(name: str) -> str:
+    return os.path.join(data_dir(), name)
 
 
 def config_path() -> str:
-    return os.path.join(data_dir(), CONFIG_NAME)
+    return _file("config.json")
 
 
 def pid_path() -> str:
-    return os.path.join(data_dir(), PID_NAME)
+    return _file("n3mc-lite.pid")
 
 
 def server_log_path() -> str:
-    return os.path.join(data_dir(), SERVER_LOG_NAME)
+    return _file("server.log")
 
 
 def start_failed_path() -> str:
-    return os.path.join(data_dir(), START_FAILED_NAME)
+    return _file("server_start_failed")
 
 
 def notices_path() -> str:
-    return os.path.join(data_dir(), NOTICES_NAME)
+    return _file("notices.json")
 
 
-def audit_path() -> str:
-    return os.path.join(data_dir(), AUDIT_NAME)
-
-
-def audit_rotated_path() -> str:
-    return os.path.join(data_dir(), AUDIT_NAME + ".1")
-
-
-_SESSION_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]")
+def audit_log_path() -> str:
+    return _file("audit.log")
 
 
 def turn_id_path(session_id) -> str:
-    """turn_id_<session>.txt: the session id with every character outside [a-zA-Z0-9_-] replaced by
-    "_", cut to 64 characters; turn_id.txt when there is no session (spec §12.4)."""
-    if isinstance(session_id, str) and session_id:
-        safe = _SESSION_SAFE_RE.sub("_", session_id)[:64]
-        return os.path.join(data_dir(), f"turn_id_{safe}.txt")
-    return os.path.join(data_dir(), "turn_id.txt")
+    if not session_id:
+        return _file("turn_id.txt")
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(session_id))[:64]
+    return _file(f"turn_id_{safe}.txt")
 
 
 def legacy_config_path() -> str:
-    """Where 1.6.x and earlier kept config.json (platformdirs user data folder)."""
+    """The platformdirs location used by 1.6.x and earlier (migrated once)."""
+    from platformdirs import user_data_dir
+
+    return os.path.join(user_data_dir("n3mc-workingmemory"), "config.json")
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def audit_append(record: dict) -> None:
+    """Append one JSON line to audit.log. Never raises: a hook must not stop."""
     try:
-        import platformdirs
-        return os.path.join(platformdirs.user_data_dir(APP_NAME), CONFIG_NAME)
-    except Exception:  # noqa: BLE001
-        return ""
+        ensure_data_dir()
+        line = json.dumps(record, ensure_ascii=False) + "\n"
+        with _AUDIT_LOCK, open(audit_log_path(), "a", encoding="utf-8", errors="replace") as f:
+            f.write(line)
+    except Exception as exc:  # noqa: BLE001
+        import sys
+
+        print(f"[n3mc-lite] could not write audit.log: {exc}", file=sys.stderr)
 
 
 def python_cmd():
@@ -103,30 +109,3 @@ def python_cmd():
     except Exception:  # noqa: BLE001
         pass
     return cmd
-
-
-def package_parent() -> str:
-    return os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-
-def utc_now_iso() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
-
-
-def append_audit(record: dict) -> bool:
-    """Append one JSON line to audit.log. Never raises; a failure is one stderr line."""
-    try:
-        ensure_data_dir()
-        rec = dict(record)
-        rec.setdefault("ts", utc_now_iso())
-        line = json.dumps(rec, ensure_ascii=False)
-        with open(audit_path(), "a", encoding="utf-8", errors="surrogatepass") as f:
-            f.write(line + "\n")
-        return True
-    except Exception as e:  # noqa: BLE001
-        try:
-            import sys
-            print(f"[n3mc-lite] could not write audit.log: {type(e).__name__}: {e}", file=sys.stderr)
-        except Exception:  # noqa: BLE001
-            pass
-        return False

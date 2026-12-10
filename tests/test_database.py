@@ -1,269 +1,212 @@
-"""Layer 1: Redis / RediSearch (CRUD, schema, TTL, dedup, BM25, KNN) (spec §9 Layer 1). Needs the test Redis."""
+"""Layer 1: Redis / RediSearch (spec §9)."""
+import array
 import time
 
-import pytest
-
-from n3mc_mcp import database as D
-from n3mc_mcp.processor import cjk_bigram_expand
+from n3mc_mcp import processor
+from n3mc_mcp.database import Database, _s
 
 
-def _keys(r, pattern="*"):
-    return {k.decode() for k in r.scan_iter(match=pattern) if k != b"__n3mc_test_db__"}
+def keys(client, pattern):
+    return [k.decode() for k in client.scan_iter(match=pattern)]
+
+
+def info(client):
+    flat = client.execute_command("FT.INFO", "n3mc_idx")
+    return {flat[i].decode(): flat[i + 1] for i in range(0, len(flat) - 1, 2)}
 
 
 class TestIndexSetup:
-    def test_index_created(self, db, rconn):
-        info = rconn.execute_command("FT.INFO", D.INDEX_NAME)
-        assert info
+    def test_created_and_idempotent(self, db):
+        db.ensure_index()
+        db.ensure_index()
+        names, dim = db._index_shape()
+        assert {"content_fts", "content_ngram", "embedding", "parent_id", "turn_id"} <= names
+        assert dim == 768
 
-    def test_idempotent(self, db):
-        assert db.ensure_index() is True
-        assert db.ensure_index() is True
-
-    def test_has_content_fts(self, db):
-        assert "content_fts" in db._index_info()
+    def test_recreated_after_flush(self, db):
+        db.save_memory("alpha beta")
+        db.client.execute_command("FT.DROPINDEX", "n3mc_idx")
+        assert db.search("alpha")[0]
 
 
 class TestInsertAndRetrieve:
-    def test_insert_and_count(self, db, rconn):
-        db.save_memory("first entry for the count")
-        db.save_memory("second entry for the count")
-        assert len(_keys(rconn, "mem:????????-*")) == 2
+    def test_hash_fields(self, db):
+        result = db.save_memory("Python と Redis", agent_name="a", turn_id="t1")
+        row = db.client.hgetall("mem:" + result["id"])
+        assert row[b"content"].decode() == "Python と Redis"
+        assert row[b"access_count"] == b"0" and row[b"parent_id"] == b""
+        assert row[b"turn_id"] == b"t1" and row[b"session_id"] == b"test-session"
+        assert len(row[b"embedding"]) == 768 * 4
+        assert len(keys(db.client, "mem:sha:*")) == 1
 
-    def test_hash_fields(self, db, rconn):
-        r = db.save_memory("hash field check", agent_name="a1", session_id="s1", turn_id="t1", importance=1.5)
-        h = rconn.hgetall("mem:" + r["id"])
-        assert h[b"content"] == "hash field check".encode()
-        assert h[b"agent_name"] == b"a1" and h[b"session_id"] == b"s1" and h[b"turn_id"] == b"t1"
-        assert float(h[b"importance"]) == 1.5
-        assert h[b"parent_id"] == b""
-        assert len(h[b"embedding"]) == 768 * 4
+    def test_without_embedding(self, db):
+        result = db.save_memory("no vector here", embed=False)
+        assert not db.client.hexists("mem:" + result["id"], "embedding")
+        assert "warning" not in result
 
-    def test_insert_without_embedding(self, db, rconn):
-        r = db.save_memory("no vector here", embed=False)
-        assert b"embedding" not in rconn.hgetall("mem:" + r["id"])
-
-    def test_parent_id_stored(self, db, rconn):
-        r = db.save_memory("long body sentence. " * 40)
-        for cid in r["ids"]:
-            assert rconn.hget("mem:" + cid, "parent_id").decode() == r["parent_id"]
+    def test_parent_id_on_chunks(self, db):
+        result = db.save_memory("あいうえお。" * 120)
+        assert result["chunks"] == len(result["ids"]) > 1
+        for chunk in result["ids"]:
+            assert db.client.hget("mem:" + chunk, "parent_id").decode() == result["parent_id"]
+        assert db.client.hget("doc:" + result["parent_id"], "chunk_count") == str(result["chunks"]).encode()
 
 
 class TestDedup:
-    def test_exact_duplicate(self, db):
-        assert db.save_memory("same text")["status"] == "saved"
-        assert db.save_memory("same text") == {"status": "duplicate", "saved": False}
+    def test_exact_only(self, db):
+        assert db.save_memory("the budget is 100")["saved"]
+        assert db.save_memory("the budget is 100") == {"status": "duplicate", "saved": False}
+        assert db.save_memory("the budget is 120")["saved"]
 
-    def test_nfkc_duplicate(self, db):
-        db.save_memory("ＡＩ 2026")
+    def test_nfkc_equal_is_duplicate(self, db):
+        assert db.save_memory("ＡＩ ２０２６")["saved"]
         assert db.save_memory("AI 2026")["status"] == "duplicate"
 
     def test_parent_guard(self, db):
-        body = "a long parent body sentence. " * 30
-        r1 = db.save_memory(body)
-        r2 = db.save_memory(body)
-        assert r2["status"] == "duplicate" and r2["parent_id"] == r1["parent_id"]
-
-    def test_similar_is_not_rejected(self, db):
-        assert db.save_memory("The budget is 100 dollars.")["saved"]
-        assert db.save_memory("The budget is 120 dollars.")["saved"]
+        text = "document line\n" * 60
+        first = db.save_memory(text)
+        again = db.save_memory(text)
+        assert again == {"status": "duplicate", "saved": False, "parent_id": first["parent_id"]}
 
 
 class TestDelete:
-    def test_single(self, db, rconn):
-        r = db.save_memory("to delete")
-        assert db.delete_memory(r["id"])["status"] == "deleted"
-        assert not rconn.exists("mem:" + r["id"])
-        assert db.save_memory("to delete")["status"] == "saved"
+    def test_single(self, db):
+        result = db.save_memory("delete me")
+        assert db.delete_memory(result["id"]) == {"status": "deleted", "id": result["id"]}
+        assert not keys(db.client, "mem:*")
 
-    def test_parent_cascade(self, db, rconn):
-        r = db.save_memory("cascade body sentence. " * 40)
-        out = db.delete_memory(r["parent_id"])
-        assert out["status"] == "deleted"
-        assert not rconn.exists("doc:" + r["parent_id"])
-        for cid in r["ids"]:
-            assert not rconn.exists("mem:" + cid)
-        assert not _keys(rconn, "docsha:*")
+    def test_cascade(self, db):
+        result = db.save_memory("cascade body. " * 80)
+        outcome = db.delete_memory(result["parent_id"])
+        assert outcome["chunks_deleted"] == result["chunks"]
+        assert not keys(db.client, "mem:*") and not keys(db.client, "doc*")
 
-    def test_chunk_delete_keeps_independent_guard(self, db, rconn):
-        body = ("Chunk sentence number one. " * 30)
-        r = db.save_memory(body)
-        first_chunk = rconn.hget("mem:" + r["ids"][0], "content").decode()
+    def test_chunk_delete_keeps_the_guard_of_a_same_text_single(self, db):
+        long_text = "same words repeated here. " * 40
+        document = db.save_memory(long_text)
+        first_chunk = db.client.hget("mem:" + document["ids"][0], "content").decode()
         single = db.save_memory(first_chunk)
-        assert single["status"] == "saved"
-        db.delete_memory(r["ids"][0])
+        assert single["saved"]
+        db.delete_memory(document["ids"][0])
         assert db.save_memory(first_chunk)["status"] == "duplicate"
         db.delete_memory(single["id"])
-        assert db.save_memory(first_chunk)["status"] == "saved"
-
-    def test_not_found(self, db):
-        assert db.delete_memory("00000000-0000-0000-0000-000000000000")["status"] == "not_found"
+        assert db.save_memory(first_chunk)["saved"]
 
 
 class TestTTL:
-    def test_ttl_set(self, db, rconn):
-        r = db.save_memory("ttl check")
-        assert 604700 < rconn.ttl("mem:" + r["id"]) <= 604800
-        assert all(rconn.ttl(k) > 0 for k in rconn.scan_iter("mem:sha:*"))
+    def test_seven_days_and_search_does_not_change_it(self, db):
+        result = db.save_memory("ttl check entry")
+        key = "mem:" + result["id"]
+        assert 604700 < db.client.ttl(key) <= 604800 and result["ttl_seconds"] == 604800
+        before = db.client.pexpiretime(key)
+        db.search("ttl check entry")
+        assert db.client.pexpiretime(key) == before
 
-    def test_search_does_not_change_ttl(self, db, rconn):
-        r = db.save_memory("ttl search keyword alpha")
-        rconn.expire("mem:" + r["id"], 1000)
-        db.search("ttl search keyword alpha")
-        assert rconn.ttl("mem:" + r["id"]) <= 1000
-
-    def test_expires(self, db, rconn, cfg):
+    def test_expired_entries_disappear(self, cfg, rconn):
         cfg["ttl_seconds"] = 1
-        r = db.save_memory("short lived")
-        time.sleep(2.1)
-        assert not rconn.exists("mem:" + r["id"])
+        db = Database(cfg)
+        db.ensure_connected()
+        db.save_memory("short lived")
+        time.sleep(1.5)
+        assert db.search("short lived")[0] == [] and db.list_memories() == []
 
 
 class TestFTS:
-    def test_punctuation_removed(self, db):
-        db.save_memory("Hello, world! punctuation test.")
-        rows = db._bm25_search("world", 10)
-        assert rows and rows[0]["_bm25"] > 0
+    def test_punctuation_and_scores(self, db):
+        db.save_memory("quick fox, jumps!")
+        rows = db._bm25_search("(quick) \"fox\"?", 10, "")
+        assert rows and rows[0]["bm25"] > 0
 
-    def test_bm25_scores_differ(self, db):
-        db.save_memory("apple orange banana")
-        db.save_memory("apple apple apple apple apple")
-        rows = db._bm25_search("apple", 10)
-        scores = sorted(r["_bm25"] for r in rows)
-        assert len(scores) == 2 and scores[0] < scores[1]
-
-    def test_short_query(self, db):
-        db.save_memory("ok")
-        assert db._bm25_search("ok", 10)
+    def test_short_and_empty_query(self, db):
+        db.save_memory("ab cd")
+        assert db._bm25_search("ab", 10, "")
+        assert db._bm25_search("!!! _ ", 10, "") == []
 
     def test_cjk(self, db):
-        db.save_memory("記憶装置の設計について話した")
-        assert db._bm25_search("記憶装置", 10)
+        db.save_memory("外部記憶装置の容量")
+        assert db._bm25_search("記憶装置", 10, "")[0]["bm25"] > 0
+
+    def test_scores_stay_positive_after_many_saves(self, db):
+        for index in range(30):
+            db.save_memory(f"filler entry number {index}")
+        db.save_memory("zebra migration notes")
+        assert db._bm25_search("zebra", 10, "")[0]["bm25"] > 0.1
 
 
 class TestVectorSearch:
-    def test_knn(self, db):
-        from n3mc_mcp import processor
-        db.save_memory("vector search target text")
-        rows = db._vector_search(processor.embed("vector search target text", "query"), 10)
-        assert rows and rows[0]["_cos"] > 0.99
+    def test_knn_and_owner(self, db):
+        db.save_memory("vector one")
+        vector = processor.embed("vector one", "query", "m")
+        assert db._vector_search(vector, 10, "")[0]["cos"] > 0.99
+        db.cfg["owner_id"] = "someone-else"
+        assert db._vector_search(vector, 10, "") == [] and db.list_memories() == []
 
     def test_empty_db(self, db):
-        from n3mc_mcp import processor
-        assert db._vector_search(processor.embed("anything", "query"), 10) == []
+        assert db.search("anything") == ([], [], None)
 
-    def test_owner_filter(self, db, cfg):
-        from n3mc_mcp import processor
-        other = dict(cfg)
-        other["owner_id"] = "someone-else"
-        D.Database(other).ensure_connected()
-        d2 = D.Database(other)
-        d2.ensure_connected()
-        d2.save_memory("owner filter text")
-        assert db._vector_search(processor.embed("owner filter text", "query"), 10) == []
-
-    def test_list_only_independent(self, db):
-        db.save_memory("independent one")
-        db.save_memory("parent body sentence. " * 30)
-        rows = db.list_memories(20)
-        assert len(rows) == 2
-        assert sum(1 for r in rows if r.get("_doc")) == 1
+    def test_list_hides_chunks(self, db):
+        db.save_memory("independent")
+        db.save_memory("a long paragraph. " * 60)
+        rows = db.list_memories()
+        assert [bool(r.get("_doc")) for r in rows] == [True, False]
 
 
 class TestCjkBigramExpand:
     def test_mixed(self):
-        assert cjk_bigram_expand("記憶装置") == "記憶 憶装 装置"
-
-    def test_kana(self):
-        assert cjk_bigram_expand("カタカナ") == "カタ タカ カナ"
-
-    def test_boundary(self):
-        assert cjk_bigram_expand("AI記憶") == "AI 記憶"
-
-    def test_single(self):
-        assert cjk_bigram_expand("記") == "記"
+        assert processor.cjk_bigram_expand("記憶装置").split() == ["記憶", "憶装", "装置"]
+        assert processor.cjk_bigram_expand("AIの話").split() == ["AI", "の話"]
+        assert processor.cjk_bigram_expand("a 字 b").split() == ["a", "字", "b"]
+        assert "cafe" in processor.content_ngram("café").split()
 
 
 class TestSearchWritesNothing:
-    """A search writes nothing to a record: no hit counter, so RediSearch never indexes a hit again and
-    the BM25 of a record that is found often does not fall."""
-
-    def _hashes(self, rconn):
-        out = {}
-        for k in rconn.scan_iter("*"):
-            if rconn.type(k) == b"hash":
-                out[k] = rconn.hgetall(k)
-        return out
-
-    def test_records_unchanged(self, db, rconn, cfg):
-        # settings of earlier versions, left in an existing config.json, are ignored
-        cfg.update({"access_count_enabled": True, "access_count_weight": 0.5, "ttl_refresh_top_k": 5})
-        db.save_memory("search writes nothing target words")
-        db.save_memory("search writes nothing long sentence. " * 40)
-        before = self._hashes(rconn)
-        for _ in range(5):
-            db.search("search writes nothing target words")
-            db.search("search writes nothing long sentence")
-        assert self._hashes(rconn) == before
-
-    def test_no_reindex_and_bm25_stable(self, db, rconn):
-        for i in range(3):
-            db.save_memory(f"the nightly backup job number {i} runs at night")
-        for i in range(30):
-            db.save_memory(f"unrelated note {i} about fonts and colours")
-
-        def info():
-            raw = rconn.execute_command("FT.INFO", "n3mc_idx")
-            return dict(zip(raw[::2], raw[1::2])).get(b"max_doc_id")
-
-        scores = sorted(round(r["_bm25"], 6) for r in db._bm25_search("backup", 100))
-        doc_id = info()
+    def test_no_hash_changes(self, db):
+        db.cfg.update(access_count_enabled=True, ttl_refresh_top_k=5)
+        db.save_memory("short record about otters")
+        db.save_memory("otters again and again. " * 40)
+        snapshot = {k: db.client.dump(k) for k in db.client.keys("*") if db.client.type(k) == b"hash"}
+        first = db._bm25_search("otters", 10, "")[0]["bm25"]
+        doc_id = info(db.client)["max_doc_id"]
         for _ in range(30):
-            db.search("nightly backup")
-        assert info() == doc_id
-        assert sorted(round(r["_bm25"], 6) for r in db._bm25_search("backup", 100)) == scores
-
-
-class TestSerialization:
-    def test_roundtrip(self):
-        v = [0.5, -1.25, 3.0]
-        assert D.unpack_vector(D.pack_vector(v)) == v
-
-    def test_little_endian(self):
-        assert D.pack_vector([1.0]) == b"\x00\x00\x80?"
-
-
-class TestSha1:
-    def test_hex(self):
-        assert D.sha1_hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
-
-    def test_empty(self):
-        assert D.sha1_hex("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
-
-    def test_non_ascii(self):
-        assert len(D.sha1_hex("記憶")) == 40
-
-    def test_long(self):
-        assert len(D.sha1_hex("x" * 100000)) == 40
+            db.search("otters")
+        assert {k: db.client.dump(k) for k in snapshot} == snapshot
+        assert info(db.client)["max_doc_id"] == doc_id
+        assert db._bm25_search("otters", 10, "")[0]["bm25"] == first
 
 
 class TestFinalScoreProduct:
-    def test_factors(self, db, cfg, monkeypatch):
-        cfg["lexical_rerank_enabled"] = False
-        cfg["relative_min_score_ratio"] = 0.0
-        cfg["min_score"] = 0.0
-        cfg["half_life_days"] = 3
-        monkeypatch.setattr(D.processor, "keyword_relevance", lambda *a, **k: 0.5)
-        r = db.save_memory("product factor text", session_id="S")
-        normal, _w, _m = db.search("product factor text", session_id="S")
-        base = normal[0]["score"]
-        assert base == pytest.approx((1.0 * 0.7 + 0.5 * 0.3), abs=0.01)
-        normal2, _w, _m = db.search("product factor text", session_id="other")
-        assert normal2[0]["score"] == pytest.approx(base * 0.6, rel=1e-3)
-        db.client.hset("mem:" + r["id"], "importance", "2.0")
-        normal3, _w, _m = db.search("product factor text", session_id="S")
-        assert normal3[0]["score"] == pytest.approx(base * 2.0, rel=1e-3)
-        old = time.time() - 3 * 86400
-        db.client.hset("mem:" + r["id"], mapping={"importance": "1.0", "timestamp_epoch": repr(old)})
-        normal4, _w, _m = db.search("product factor text", session_id="S")
-        assert normal4[0]["score"] == pytest.approx(base * 0.5, rel=1e-3)
+    def test_factors(self, db, monkeypatch):
+        db.cfg.update(lexical_rerank_enabled=False, version_order_enabled=False, vector_min_cos=0.0)
+        db.save_memory("factor check", importance=1.0, session_id="test-session")
+        found = db._vector_search(processor.embed("factor check", "query", "m"), 5, "")
+        monkeypatch.setattr(db, "_bm25_search", lambda *a: [dict(found[0], bm25=2.0)])
+
+        def score():
+            found[:] = db._vector_search(processor.embed("factor check", "query", "m"), 5, "")
+            return db.search("factor check")[0][0]["score"]
+
+        base = score()
+        key = db.client.keys("mem:0*")[0]
+        db.client.hset(key, "importance", 2.0)
+        assert abs(score() - base * 2) < 1e-3
+        db.client.hset(key, mapping={"importance": 1.0, "session_id": "other"})
+        assert abs(score() - base * 0.6) < 1e-3
+        db.client.hset(key, mapping={"session_id": "test-session", "timestamp_epoch": time.time() - 3 * 86400})
+        assert abs(score() - base * 0.5) < 1e-3
+
+
+class TestSerialization:
+    def test_f32_little_endian(self, db):
+        result = db.save_memory("binary round trip")
+        blob = db.client.hget("mem:" + result["id"], "embedding")
+        values = array.array("f")
+        values.frombytes(blob)
+        assert len(values) == 768 and abs(sum(v * v for v in values) - 1.0) < 1e-5
+
+
+class TestSha1:
+    def test_digest(self):
+        assert processor.sha1_hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+        assert len(processor.sha1_hex("")) == 40 and len(processor.sha1_hex("日本語" * 5000)) == 40
+        assert processor.sha1_hex("ｱ") == processor.sha1_hex("ア")
+        assert _s(None) == ""

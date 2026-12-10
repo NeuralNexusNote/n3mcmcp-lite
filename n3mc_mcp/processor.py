@@ -1,9 +1,10 @@
-"""Embedding, ranking math, tokenization (NFKC, punctuation, CJK bigrams), purify, chunking,
-the lexical reranker, and the encoding safety helpers (spec §3.2, §3.6, §3.7, §3.9, §3.11, §3.13, §5 (5)–(7)).
+"""Text handling, ranking and embeddings (spec §3.2, §3.6, §3.7, §3.9, §3.13).
 
-This module never imports sentence_transformers or torch at import time: the MCP thin client and the
-direct save import it (spec §4.6).
+Imports nothing heavy at module level: the MCP thin client imports this.
 """
+import contextlib
+import contextvars
+import hashlib
 import math
 import os
 import re
@@ -11,8 +12,9 @@ import sys
 import threading
 import time
 import unicodedata
+from datetime import datetime
 
-# ── Encoding safety (§3.13) ──────────────────────────────────────────────────
+# ── encoding safety ──────────────────────────────────────────────────────────
 
 _LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
@@ -27,40 +29,41 @@ def sanitize_surrogates(text):
     return text
 
 
-_INVISIBLE_CATEGORIES = {"Cc", "Cf", "Zs", "Zl", "Zp"}
-_INVISIBLE_CHARS = {0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800}
+_BLANK_LOOKING = frozenset("ᅟᅠㅤﾠ⠀")
+_INVISIBLE_CATEGORIES = frozenset(("Cc", "Cf", "Zs", "Zl", "Zp"))
 
 
-def _is_invisible(ch: str) -> bool:
-    cp = ord(ch)
-    if ch.isspace():
+def has_visible_text(text: str) -> bool:
+    for ch in text:
+        if ch.isspace() or ch in _BLANK_LOOKING:
+            continue
+        code = ord(ch)
+        if 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
+            continue
+        if unicodedata.category(ch) in _INVISIBLE_CATEGORIES:
+            continue
         return True
-    if unicodedata.category(ch) in _INVISIBLE_CATEGORIES:
-        return True
-    if 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF:
-        return True
-    return cp in _INVISIBLE_CHARS
+    return False
 
 
-def has_visible_text(text) -> bool:
-    """True when the text holds at least one visible character (§3.13). Combining marks count."""
-    if not isinstance(text, str):
-        return False
-    return any(not _is_invisible(ch) for ch in text)
+_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?(?:```|\Z)")
+CODE_OMITTED = "[code omitted]"
 
 
-# ── Normalization, punctuation, CJK bigrams (§3.7, §5 (5)) ───────────────────
+def purify(text: str) -> str:
+    return _CODE_BLOCK_RE.sub(CODE_OMITTED, text)
+
+
+# ── tokenizing ───────────────────────────────────────────────────────────────
 
 def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text)
 
 
-_CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
-_PUNCT_STRIP_RE = re.compile(
-    r'[,.<>{}\[\]"\':;!@#$%^&*()\-+=~|\\/?`'
-    r'「」『』【】（）〈〉《》〔〕［］｛｝・、。，．！？；：―─…“”‘’]'
-)
-_WS_RE = re.compile(r"\s+")
+def sha1_hex(text: str) -> str:
+    """SHA-1 of the NFKC form: the exact-duplicate guard."""
+    return hashlib.sha1(normalize_text(text).encode("utf-8", "replace")).hexdigest()
+
 
 _CJK_RANGES = [
     (0x0E00, 0x0E7F),    # Thai
@@ -75,65 +78,52 @@ _CJK_RANGES = [
 
 
 def _is_cjk(ch: str) -> bool:
-    cp = ord(ch)
-    for lo, hi in _CJK_RANGES:
-        if lo <= cp <= hi:
-            return True
-    return False
-
-
-def fold_diacritics(text: str) -> str:
-    """NFD, then drop every character of category Mn (café -> cafe)."""
-    return "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn")
-
-
-def strip_fts_punctuation(text: str) -> str:
-    return _PUNCT_STRIP_RE.sub(" ", text)
+    code = ord(ch)
+    return any(low <= code <= high for low, high in _CJK_RANGES)
 
 
 def cjk_bigram_expand(text: str) -> str:
-    """Expand each run of CJK characters into overlapping bigrams (a one-character run stays as it is);
-    other runs stay, and their diacritic-folded form is added when it differs (§3.7, §5 (5))."""
+    """Runs of CJK characters become overlapping bigrams; other text is kept."""
     out = []
     run = []
-    run_cjk = None
 
     def flush():
-        if not run:
-            return
-        s = "".join(run)
-        if run_cjk:
-            if len(s) == 1:
-                out.append(s)
-            else:
-                out.append(" ".join(s[i:i + 2] for i in range(len(s) - 1)))
-        else:
-            out.append(s)
-            for word in s.split():
-                folded = fold_diacritics(word)
-                if folded != word and folded.strip():
-                    out.append(folded)
+        if len(run) == 1:
+            out.append(f" {run[0]} ")
+        elif run:
+            out.append(" " + " ".join(run[i] + run[i + 1] for i in range(len(run) - 1)) + " ")
         run.clear()
 
     for ch in text:
-        if ch.isspace():
+        if _is_cjk(ch):
+            run.append(ch)
+        else:
             flush()
-            run_cjk = None
-            out.append(" ")
-            continue
-        c = _is_cjk(ch)
-        if run and c != run_cjk:
-            flush()
-        run_cjk = c
-        run.append(ch)
+            out.append(ch)
     flush()
-    return _WS_RE.sub(" ", " ".join(out)).strip()
+    return "".join(out)
+
+
+def fold_diacritics(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text)
+    return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
+
+
+_CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
+_PUNCT_STRIP_RE = re.compile(
+    r'[,.<>{}\[\]"\':;!@#$%^&*()\-+=~|\\/?`'
+    r'「」『』【】（）〈〉《》〔〕［］｛｝・、。，．！？；：―─…“”‘’]'
+)
+
+
+def strip_fts_punctuation(text: str) -> str:
+    return _PUNCT_STRIP_RE.sub(' ', text)
 
 
 def prepare_query(text: str) -> str:
     text = normalize_text(text)              # NFKC
     text = _CTRL_RE.sub(' ', text)
-    text = _PUNCT_STRIP_RE.sub(' ', text)
+    text = strip_fts_punctuation(text)
     tokens = cjk_bigram_expand(text).split()
     # Tokens with no letter or digit (e.g. a lone '_') are not indexed by
     # RediSearch and leave an empty '@content_fts:()' → syntax error.
@@ -152,29 +142,19 @@ def drop_lone_cjk_tokens(q: str) -> str:
     return ' '.join(content or kept)
 
 
-def build_ngram(fts_text: str) -> str:
-    """content_ngram: the index text NFKC-normalized, punctuation removed, bigram-expanded (§3.7)."""
-    return prepare_query(fts_text)
-
-
-# ── Code blocks (§3.13) ──────────────────────────────────────────────────────
-
-CODE_OMITTED = "[code omitted]"
-_FENCE_RE = re.compile(r"```[\s\S]*?(?:```|\Z)")
-
-
-def purify(text: str) -> str:
-    if not isinstance(text, str):
-        return text
-    return _FENCE_RE.sub(CODE_OMITTED, text)
-
-
 def fts_text(body: str) -> str:
-    """The index text: the body before the role prefix, with every [code omitted] replaced by a space."""
+    """The text that is indexed: the body without [code omitted]."""
     return body.replace(CODE_OMITTED, " ")
 
 
-# ── Chunking (§3.11, §5 (7)) ─────────────────────────────────────────────────
+def content_ngram(text: str) -> str:
+    prepared = prepare_query(text)
+    folded = [f for t in prepared.split()
+              if not _is_cjk(t[0]) for f in (fold_diacritics(t),) if f and f != t]
+    return " ".join([prepared, *folded]) if folded else prepared
+
+
+# ── chunking ─────────────────────────────────────────────────────────────────
 
 _MIN_CHUNK_CHARS = 20
 _SOFT_BREAKS = (
@@ -187,367 +167,319 @@ _SOFT_BREAKS = (
 
 
 def chunk_text(text: str, threshold: int, overlap: int) -> list:
-    """Sliding-window chunks. Every window moves forward by at least one character; every character of
-    the text is in at least one chunk (a final window shorter than 20 characters joins the previous one)."""
-    n = len(text)
-    if n <= threshold:
+    """Sliding windows that cover every character and always move forward."""
+    if len(text) <= threshold:
         return [text]
-    threshold = max(1, int(threshold))
-    overlap = max(0, int(overlap))
+    threshold = max(1, threshold)
+    overlap = max(0, overlap)
     spans = []
     start = 0
-    while start < n:
-        end = min(start + threshold, n)
-        if end >= n:
-            if spans and (n - start) < _MIN_CHUNK_CHARS:
-                ps, _pe = spans[-1]
-                spans[-1] = (ps, n)
-            else:
-                spans.append((start, n))
+    length = len(text)
+    while start < length:
+        end = start + threshold
+        if end >= length:
+            spans.append((start, length))
             break
-        search_from = max(start + 1, end - overlap)
+        low = max(start + 1, end - overlap)
         cut = None
-        if search_from < end:
-            for brk in _SOFT_BREAKS:
-                idx = text.rfind(brk, search_from, end)
-                if idx != -1:
-                    cut = idx + len(brk)
-                    break
+        for mark in _SOFT_BREAKS:
+            found = text.rfind(mark, low, end)
+            if found != -1:
+                cut = found + len(mark)
+                break
         if cut is not None and cut > start:
             spans.append((start, cut))
             start = cut
         else:
             spans.append((start, end))
             start = max(start + 1, end - overlap)
-    return [text[s:e] for s, e in spans]
+    if len(spans) > 1 and spans[-1][1] - spans[-1][0] < _MIN_CHUNK_CHARS:
+        last = spans.pop()
+        spans[-1] = (spans[-1][0], last[1])
+    return [text[a:b] for a, b in spans]
 
 
-# ── Ranking (§3.6) ───────────────────────────────────────────────────────────
+# ── ranking ──────────────────────────────────────────────────────────────────
 
-def cos_from_distance(distance) -> float:
+def cos_sim_from_distance(distance: float) -> float:
+    return max(0.0, min(1.0, 1.0 - float(distance)))
+
+
+def time_decay(timestamp_epoch, half_life_days: float, now: float = None) -> float:
     try:
-        d = float(distance)
-    except (TypeError, ValueError):
-        return 0.0
-    if math.isnan(d):
-        return 0.0
-    return max(0.0, min(1.0, 1.0 - d))
-
-
-def cosine(a, b) -> float:
-    if a is None or b is None:
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na == 0 or nb == 0:
-        return 0.0
-    return dot / (na * nb)
-
-
-def time_decay(timestamp_epoch, half_life_days, now=None) -> float:
-    try:
-        ts = float(timestamp_epoch)
-        hl = float(half_life_days)
-        if not math.isfinite(ts) or hl <= 0:
-            return 1.0
+        saved = float(timestamp_epoch)
     except (TypeError, ValueError):
         return 1.0
-    now = time.time() if now is None else now
-    days = max(0.0, (now - ts) / 86400.0)
-    return 2.0 ** (-days / hl)
+    if not math.isfinite(saved) or saved <= 0:
+        return 1.0
+    days = max(0.0, ((time.time() if now is None else now) - saved) / 86400.0)
+    return 2.0 ** (-days / half_life_days)
 
 
-# ---------------------------------------------------------------------------
-# Related-term bonus for the weak-match fill (§5 "Search Result Filtering and Ordering", step 7)
-# ---------------------------------------------------------------------------
-
-_REL_ROLE_PREFIX_RE = re.compile(r'^\[(?:user|claude)(?: \d+/\d+)?\] ?')
-_REL_CJK_SPLIT_RE = re.compile(r'([぀-ヿ㐀-鿿豈-﫿가-힯]+)')
-_REL_HIRAGANA_ONLY_RE = re.compile(r'^[぀-ゟー]+$')
-
-
-def related_terms(text):
-    """The words of a text for the related-term bonus: the role prefix and `[code omitted]` left out,
-    case folded; in each run of word characters, CJK runs become overlapping 2-character words (a
-    single CJK character stays one word) and the other parts of 2 or more characters are one word.
-    Words of hiragana only are dropped."""
-    body = _REL_ROLE_PREFIX_RE.sub('', text or '', count=1).replace('[code omitted]', ' ').casefold()
-    out = set()
-    for word in re.findall(r'\w+', body):
-        for part in _REL_CJK_SPLIT_RE.split(word):
-            if not part:
-                continue
-            if _REL_CJK_SPLIT_RE.fullmatch(part):
-                grams = [part] if len(part) == 1 else [part[i:i + 2] for i in range(len(part) - 1)]
-                out.update(g for g in grams if not _REL_HIRAGANA_ONLY_RE.match(g))
-            elif len(part) >= 2:
-                out.add(part)
-    return out
-
-
-def related_term_bonus(query, results, candidates, weight, turn_key=None):
-    """{id: bonus} for the weak candidates. Seeds: the first row of each turn_id among the first 3
-    results; with fewer than 2 seed turns there is no bonus. A related term occurs in 2 or more seed
-    turns and is not a word of the question. Over the N rows of `results` + `candidates`, a term held
-    by df rows with df <= N / 4 gets IDF = log(1 + (N - df + 0.5) / (df + 0.5)); a candidate's bonus is
-    `weight` x the sum of the 2 highest IDFs of the related terms it holds. No SQL, no model call.
-    `turn_key(row)` names the exchange of a row (default: its turn_id)."""
-    if weight <= 0 or not candidates:
-        return {}
-    turn_key = turn_key or (lambda row: row.get("turn_id"))
-    seeds = {}
-    for row in results[:3]:
-        if row.get("turn_id"):
-            seeds.setdefault(turn_key(row), row)
-    if len(seeds) < 2:
-        return {}
-    q_terms = related_terms(query)
-    support = {}
-    for row in seeds.values():
-        for t in related_terms(row["content"]) - q_terms:
-            support[t] = support.get(t, 0) + 1
-    related = {t for t, n in support.items() if n >= 2}
-    if not related:
-        return {}
-    rows = {}
-    for row in list(results) + list(candidates):
-        rows.setdefault(row["id"], row)
-    held = {rid: related_terms(row["content"]) & related for rid, row in rows.items()}
-    df = {}
-    for terms in held.values():
-        for t in terms:
-            df[t] = df.get(t, 0) + 1
-    n = len(held)
-    idf = {t: math.log(1 + (n - d + 0.5) / (d + 0.5)) for t, d in df.items() if d <= n / 4}
-    cand_ids = {row["id"] for row in candidates}
-    out = {}
-    for rid in cand_ids:
-        best = sorted((idf[t] for t in held[rid] if t in idf), reverse=True)[:2]
-        if best:
-            out[rid] = weight * sum(best)
-    return out
-
-
-def keyword_relevance(bm25, max_bm25, threshold) -> float:
-    try:
-        s = abs(float(bm25))
-    except (TypeError, ValueError):
+def keyword_relevance(bm25: float, max_bm25: float, threshold: float) -> float:
+    value = abs(bm25 or 0.0)
+    if value == 0.0 or value < threshold:
         return 0.0
-    if s < threshold:
-        return 0.0
-    return s / max(1.0, abs(float(max_bm25 or 0.0)))
+    return value / max(1.0, abs(max_bm25))
 
 
 def b_local(importance) -> float:
-    """The stored importance, clamped to 0.5-2.0 (1.0 when unreadable). A search writes nothing to a record:
-    no hit counter is kept (writing to an indexed hash makes RediSearch index it again, and the stale entries
-    lower the BM25 of every term in it until its GC runs)."""
     try:
-        imp = float(importance)
+        value = float(importance)
     except (TypeError, ValueError):
-        imp = 1.0
-    if math.isnan(imp):
-        imp = 1.0
-    return max(0.5, min(2.0, imp))
+        return 1.0
+    if math.isnan(value):
+        return 1.0
+    return max(0.5, min(2.0, value))
 
 
-def final_score(cos, kw, decay, blocal, bsession) -> float:
-    return (cos * 0.7 + kw * 0.3) * decay * blocal * bsession
+def base_score(cos_sim: float, keyword: float) -> float:
+    return cos_sim * 0.7 + keyword * 0.3
 
 
-def rerank_tokens(text: str) -> set:
-    return set(prepare_query(text or "").lower().split())
+def final_score(cos_sim, keyword, decay, local, session) -> float:
+    return base_score(cos_sim, keyword) * decay * local * session
+
+
+def _tokens(text: str) -> set:
+    return set(prepare_query(text).lower().split())
 
 
 def lexical_bonus(query: str, content: str, weight: float, phrase_weight: float) -> float:
-    """(coverage × weight + phrase_bonus) × length_factor (§3.6, §5 (6))."""
-    qt = rerank_tokens(query)
-    norm_content = normalize_text(content or "").lower()
-    if not qt:
-        coverage = 0.0
+    query_tokens = _tokens(query)
+    if not query_tokens:
+        return 0.0
+    coverage = len(query_tokens & _tokens(content)) / len(query_tokens)
+    lowered = normalize_text(content).lower()
+    phrase = normalize_text(query).strip().lower()
+    phrase_bonus = phrase_weight if phrase and phrase in lowered else 0.0
+    length_factor = len(lowered) / 50 if len(lowered) < 50 else 1.0
+    return (coverage * weight + phrase_bonus) * length_factor
+
+
+_ROLE_PREFIX_RE = re.compile(r"^\[(?:user|claude)(?: \d+/\d+)?\] ")
+_CJK_TERM_RE = re.compile(r"([぀-ヿ㐀-鿿豈-﫿가-힯]+)")
+
+
+def strip_role_prefix(text: str) -> str:
+    return _ROLE_PREFIX_RE.sub("", text, count=1)
+
+
+def related_terms(text: str) -> set:
+    body = strip_role_prefix(text).replace(CODE_OMITTED, " ").casefold()
+    terms = set()
+    for word in re.findall(r"\w+", body):
+        for index, part in enumerate(_CJK_TERM_RE.split(word)):
+            if not part:
+                continue
+            if index % 2:  # a CJK run
+                if len(part) == 1:
+                    terms.add(part)
+                else:
+                    terms.update(part[i:i + 2] for i in range(len(part) - 1))
+            elif len(part) >= 2:
+                terms.add(part)
+    return {t for t in terms if not all(0x3040 <= ord(c) <= 0x309F or c == "ー" for c in t)}
+
+
+# ── time bounds ──────────────────────────────────────────────────────────────
+
+_ISO_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})"
+    r"(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?$"
+)
+
+
+def _parse_bound(value: str, end_of_day: bool) -> float:
+    match = _ISO_RE.match(value.strip())
+    if not match:
+        raise ValueError(value)
+    year, month, day, hour, minute, second, fraction, offset = match.groups()
+    text = f"{year}-{month}-{day}"
+    if hour is None:
+        text += "T23:59:59.999999" if end_of_day else "T00:00:00"
     else:
-        ct = rerank_tokens(content)
-        coverage = len(qt & ct) / len(qt)
-    q = normalize_text(query or "").strip().lower()
-    phrase = phrase_weight if q and q in norm_content else 0.0
-    bonus = coverage * weight + phrase
-    n = len(norm_content)
-    length_factor = n / 50.0 if n < 50 else 1.0
-    return bonus * length_factor
+        text += f"T{hour}:{minute}:{second or '00'}"
+        if fraction:
+            text += "." + fraction[:6].ljust(6, "0")
+        if offset:
+            if offset == "Z":
+                offset = "+00:00"
+            digits = offset[1:].replace(":", "").ljust(4, "0")
+            text += f"{offset[0]}{digits[:2]}:{digits[2:]}"
+    return datetime.fromisoformat(text).timestamp()
 
 
-# ── The embedding model (§3.2, §3.9) ─────────────────────────────────────────
+def parse_time_bounds(since, until):
+    """(since_epoch, until_epoch). Raises ValueError with the text to show."""
+    bounds = []
+    for name, value, end_of_day in (("since", since, False), ("until", until, True)):
+        if value is None or value == "":
+            bounds.append(None)
+            continue
+        try:
+            if not isinstance(value, str):
+                raise ValueError(value)
+            bounds.append(_parse_bound(value, end_of_day))
+        except (ValueError, OverflowError, OSError):
+            raise ValueError(
+                f"Error: {name} must be an ISO 8601 date or datetime, e.g. 2026-11-13 or "
+                f"2026-11-13T09:00:00+09:00 (got '{value}')"
+            ) from None
+    if bounds[0] is not None and bounds[1] is not None and bounds[0] > bounds[1]:
+        raise ValueError("Error: since is later than until")
+    return bounds[0], bounds[1]
 
-MODEL_RETRY_SECONDS = 60
+
+# ── embeddings ───────────────────────────────────────────────────────────────
+
 MODEL_WAIT_SECONDS = 20
+MODEL_RETRY_SECONDS = 60
 
-_MODEL = None
-_MODEL_LOCK = threading.Lock()
-_STATE_LOCK = threading.Lock()
-_model_name = "intfloat/multilingual-e5-base"
-_last_error = None
-_last_attempt = 0.0
-_loading = False
-_last_logged = 0.0
-
-
-def configure(model_name: str):
-    global _model_name
-    if model_name:
-        _model_name = model_name
+_model = None
+_model_name = None
+_model_lock = threading.Lock()
+_model_error = None
+_model_failed_at = 0.0
+_loader_thread = None
+_loader_guard = threading.Lock()
+_no_wait = contextvars.ContextVar("n3mc_no_model_wait", default=False)
 
 
-def model_name() -> str:
-    return _model_name
+@contextlib.contextmanager
+def no_model_wait(active: bool = True):
+    """Inside this block the model is never waited for (hook requests)."""
+    token = _no_wait.set(bool(active))
+    try:
+        yield
+    finally:
+        _no_wait.reset(token)
 
 
-def import_backend():
-    """Import the libraries synchronously (before stdio / uvicorn), with fd 1 pointed at stderr."""
+def import_backend() -> bool:
+    """Import sentence_transformers, keeping anything it prints off stdout."""
     saved = None
     try:
-        try:
-            sys.stdout.flush()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            saved = os.dup(1)
-            os.dup2(2, 1)
-        except OSError:
-            saved = None
+        sys.stdout.flush()
+        saved = os.dup(1)
+        os.dup2(2, 1)
+    except (OSError, ValueError, AttributeError):
+        saved = None
+    try:
         import sentence_transformers  # noqa: F401
+
         return True
-    except Exception as e:  # noqa: BLE001
-        print(f"[n3mc-lite] could not import sentence_transformers: {type(e).__name__}: {e}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[n3mc-lite] sentence_transformers could not be imported: {exc}", file=sys.stderr)
         return False
     finally:
         if saved is not None:
             try:
-                os.dup2(saved, 1)
-                os.close(saved)
-            except OSError:
+                sys.stdout.flush()
+            except (OSError, ValueError):
                 pass
+            os.dup2(saved, 1)
+            os.close(saved)
 
 
-def _build_model():
+def _construct(name: str):
+    from huggingface_hub import constants
     from sentence_transformers import SentenceTransformer
+
+    previous = constants.HF_HUB_OFFLINE
     try:
-        import huggingface_hub.constants as hc
-        old = getattr(hc, "HF_HUB_OFFLINE", False)
-        hc.HF_HUB_OFFLINE = True
-        try:
-            return SentenceTransformer(_model_name, local_files_only=True)
-        finally:
-            hc.HF_HUB_OFFLINE = old
-    except Exception:  # noqa: BLE001
-        return SentenceTransformer(_model_name)
-
-
-def _load_locked():
-    """Called with _MODEL_LOCK held."""
-    global _MODEL, _last_error, _last_attempt, _last_logged
-    if _MODEL is not None:
-        return _MODEL
-    if _last_error is not None and time.monotonic() - _last_attempt < MODEL_RETRY_SECONDS:
-        return None
-    _last_attempt = time.monotonic()
-    try:
-        _MODEL = _build_model()
-        _last_error = None
-        return _MODEL
-    except Exception as e:  # noqa: BLE001
-        _last_error = f"{type(e).__name__}: {e}"
-        if time.monotonic() - _last_logged >= MODEL_RETRY_SECONDS or _last_logged == 0.0:
-            _last_logged = time.monotonic()
-            print(f"[n3mc-lite] the embedding model could not be loaded: {_last_error}", file=sys.stderr)
-        return None
-
-
-def _background_load():
-    global _loading
-    try:
-        with _MODEL_LOCK:
-            _load_locked()
+        constants.HF_HUB_OFFLINE = True
+        return SentenceTransformer(name, local_files_only=True)
+    except Exception:  # noqa: BLE001 - not cached yet: download below
+        pass
     finally:
-        with _STATE_LOCK:
-            _loading = False
+        constants.HF_HUB_OFFLINE = previous
+    return SentenceTransformer(name)
 
 
-def start_background_load():
-    """Start loading the model on a background thread unless it is loaded, loading, or waiting for
-    its retry."""
-    global _loading
-    with _STATE_LOCK:
-        if _MODEL is not None or _loading:
-            return False
-        if _last_error is not None and time.monotonic() - _last_attempt < MODEL_RETRY_SECONDS:
-            return False
-        _loading = True
-    t = threading.Thread(target=_background_load, name="n3mc-model-load", daemon=True)
-    t.start()
-    return True
-
-
-def is_loading() -> bool:
-    return _loading or _MODEL_LOCK.locked()
-
-
-def get_model(no_wait: bool = False):
-    """The model, or None. no_wait: never take the lock or load here; start a background load when
-    nothing is loading. Otherwise wait for the lock for at most MODEL_WAIT_SECONDS (§3.9)."""
-    if _MODEL is not None:
-        return _MODEL
-    if no_wait:
-        start_background_load()
-        return None
-    if not _MODEL_LOCK.acquire(timeout=MODEL_WAIT_SECONDS):
+def _load_locked(name: str):
+    """Build the model; the caller holds _model_lock."""
+    global _model, _model_name, _model_error, _model_failed_at
+    if _model is not None and _model_name == name:
+        return _model
+    if _model_error is not None and time.monotonic() - _model_failed_at < MODEL_RETRY_SECONDS:
         return None
     try:
-        return _load_locked()
-    finally:
-        _MODEL_LOCK.release()
-
-
-def loading_message() -> str:
-    return (f"The embedding model ({_model_name}) is still loading (the first start downloads ~1.1 GB), "
-            "so this search used keywords only and new entries are saved without vectors. Retry in a minute.")
-
-
-def model_unavailable_message():
-    """None when the model is loaded; otherwise the text of §3.9 (still loading, or could not be loaded)."""
-    if _MODEL is not None:
+        _model = _construct(name)
+        _model_name = name
+        _model_error = None
+    except Exception as exc:  # noqa: BLE001
+        _model_error = f"{type(exc).__name__}: {exc}"
+        _model_failed_at = time.monotonic()
+        print(f"[n3mc-lite] the embedding model could not be loaded: {_model_error}", file=sys.stderr)
         return None
-    if _last_error is not None and not is_loading():
-        return (f"The embedding model ({_model_name}) could not be loaded ({_last_error}), so search is "
-                "keyword-only (BM25) and new entries are saved without vectors. The first start downloads "
-                "the model (~1.1 GB) from Hugging Face: check the network or proxy, or pre-download it. "
-                "The server retries automatically.")
-    return loading_message()
+    return _model
+
+
+def load_in_background(name: str) -> None:
+    global _loader_thread
+
+    def load():
+        with _model_lock:
+            _load_locked(name)
+
+    with _loader_guard:
+        if _model is not None or (_loader_thread is not None and _loader_thread.is_alive()):
+            return
+        if _model_error is not None and time.monotonic() - _model_failed_at < MODEL_RETRY_SECONDS:
+            return
+        _loader_thread = threading.Thread(target=load, name="n3mc-model", daemon=True)
+        _loader_thread.start()
+
+
+def get_model(name: str):
+    """The loaded model, or None (still loading, or it failed)."""
+    if _model is not None and _model_name == name:
+        return _model
+    if _no_wait.get():
+        load_in_background(name)
+        return None
+    if not _model_lock.acquire(timeout=MODEL_WAIT_SECONDS):
+        return None
+    try:
+        return _load_locked(name)
+    finally:
+        _model_lock.release()
 
 
 def model_status():
     """The last load error, or None."""
-    return _last_error
+    return _model_error
 
 
-def _encode(texts):
-    model = _MODEL
-    vecs = model.encode(texts, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False)
-    return [list(map(float, v)) for v in vecs]
+def model_notice(name: str) -> str:
+    """Why vectors are not available right now."""
+    if _model_error is not None:
+        return (
+            f"The embedding model ({name}) could not be loaded ({_model_error}), so search is "
+            "keyword-only (BM25) and new entries are saved without vectors. The first start downloads "
+            "the model (~1.1 GB) from Hugging Face: check the network or proxy, or pre-download it. "
+            "The server retries automatically."
+        )
+    return (
+        f"The embedding model ({name}) is still loading (the first start downloads ~1.1 GB), so this "
+        "search used keywords only and new entries are saved without vectors. Retry in a minute."
+    )
 
 
-def embed_many(texts, kind="passage", no_wait=False):
-    """Vectors for texts ("passage: " / "query: " prefix, NFKC), or None when the model is unavailable."""
-    if not texts:
-        return []
-    if get_model(no_wait=no_wait) is None:
+def embed_many(texts: list, kind: str, model_name: str):
+    """FLOAT32 little-endian bytes for each text, or None when the model is not ready."""
+    model = get_model(model_name)
+    if model is None:
         return None
-    prefix = "query: " if kind == "query" else "passage: "
-    return _encode([prefix + normalize_text(t) for t in texts])
+    vectors = model.encode(
+        [f"{kind}: {normalize_text(t)}" for t in texts],
+        normalize_embeddings=True,
+        show_progress_bar=False,
+    )
+    return [vector.astype("<f4").tobytes() for vector in vectors]
 
 
-def embed(text, kind="passage", no_wait=False):
-    vecs = embed_many([text], kind=kind, no_wait=no_wait)
-    if vecs is None:
-        return None
-    return vecs[0]
+def embed(text: str, kind: str, model_name: str):
+    vectors = embed_many([text], kind, model_name)
+    return None if vectors is None else vectors[0]

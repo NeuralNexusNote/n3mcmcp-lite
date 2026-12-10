@@ -1,125 +1,91 @@
-"""Layer 9: the context size limit (spec §3.17). No model, no Redis (rows are made by hand)."""
+"""Layer 9: the context size limit (spec §9, §3.17). No model, no Redis."""
+import io
 import json
+import sys
 
 import pytest
 
-from n3mc_mcp import context as C
-from n3mc_mcp.tools import _NUDGE_AFTER_SEARCH
+from n3mc_mcp import cli, config, context, tools
+
+from conftest import write_config
 
 
-def _row(i, text=None, doc=False):
-    return {"id": f"id-{i:03d}", "content": text if text is not None else f"row {i} " + "word " * 120,
-            "score": 1.0 - i * 0.01, "timestamp": "2026-11-13T01:00:00+00:00", "turn_id": f"t{i}",
-            "_doc": doc, "chunk_count": 3 if doc else 0}
+def row(i, size=600, **extra):
+    return {"id": f"id{i}", "content": f"row{i} " + "x" * size, "timestamp_epoch": 1_800_000_000.0,
+            "score": 1.0 - i / 100, "turn_id": "", **extra}
+
+
+def shown(text):
+    return [i for i in range(20) if f"[id{i}]" in text]
 
 
 class TestContextSize:
-    def test_utf16_units(self):
-        assert C.context_size("😀") == 2
-        assert C.context_size("あ") == 1
-
-    def test_newlines_count_twice(self):
-        assert C.context_size("a\nb") == 4
+    def test_counts(self):
+        assert context.context_size("ab") == 2 and context.context_size("😀") == 2
+        assert context.context_size("a\nb\n") == 6
 
 
 class TestRenderLimit:
-    def test_no_limit_unchanged(self):
-        rows = [_row(i) for i in range(20)]
-        out = C.render_search(rows, [], max_chars=None)
-        assert C.context_size(out) > 10000
-        assert out.count("### [") == 20
+    rows = [row(i) for i in range(20)]
 
-    def test_fitting_output_is_the_same(self):
-        rows = [_row(i, "short") for i in range(3)]
-        assert C.render_search(rows, [], max_chars=9500) == C.render_search(rows, [], max_chars=None)
+    def test_unlimited_and_fitting(self):
+        full = context.render_search([], self.rows, [])
+        assert len(full) > 10_000 and shown(full) == list(range(20))
+        assert context.render_search([], self.rows[:2], [], max_chars=9500) == context.render_search(
+            [], self.rows[:2], [])
 
-    def test_drops_lowest_rows_first(self):
-        rows = [_row(i) for i in range(20)]
-        head = C.hook_head("q")
-        out = C.render_search(rows, [], head=head, max_chars=4000)
-        assert C.context_size(out) + 2 <= 4000
-        kept = out.count("### [")
-        assert 3 <= kept < 20
-        for i in range(kept):
-            assert f"[id-{i:03d}]" in out
-        assert C.omitted_line(20 - kept) in out
-        more = C.render_search(rows[:kept + 1], [], head=head, max_chars=None)
-        assert C.context_size(more) + 2 > 4000
+    def test_lowest_rows_go_first(self):
+        notices = ["shared_redis: n"]
+        weak = [row(19, size=50, _weak=True)]
+        out = context.render_search(notices, self.rows[:19], weak, max_chars=5000)
+        kept = [i for i in shown(out) if i < 19]
+        assert context.context_size(out) + 2 <= 5000 and kept == list(range(len(kept)))
+        line = f"_({19 - len(kept)} lower-ranked match(es) omitted to keep this block within the context limit.)_"
+        assert out.index(f"[id{kept[-1]}]") < out.index(line) < out.index(context.WEAK_HEADING)
+        assert "shared_redis: n" in out and "[id19]" in out
+        one_more = context._body(notices, [context.render_row(r) for r in self.rows[:len(kept) + 1]],
+                                 [context.render_row(weak[0])], 18 - len(kept))
+        assert not context.fits(one_more, 5000)
 
-    def test_omitted_line_before_weak_heading(self):
-        rows = [_row(i) for i in range(20)]
-        weak = [_row(99, "weak one")]
-        out = C.render_search(rows, weak, max_chars=4000)
-        assert out.index("lower-ranked match(es) omitted") < out.index(C.WEAK_HEADING)
-        assert "weak one" in out
+    def test_cut_when_three_remain(self):
+        out = context.render_search([], [row(i, size=3000) for i in range(3)], [], max_chars=2000)
+        assert out.endswith(context.CUT_LINE) and context.context_size(out) + 2 <= 2000
 
-    def test_three_rows_are_cut(self):
-        rows = [_row(i, "x" * 3000) for i in range(3)]
-        out = C.render_search(rows, [], max_chars=4000)
-        assert out.endswith(C.CUT_LINE)
-        assert C.context_size(out) + 2 <= 4000
+    def test_huge_parent(self):
+        out = context.render_search([], [row(0, size=30_000, _doc=True, chunk_count=100)], [], max_chars=9500)
+        assert out.endswith(context.CUT_LINE) and context.context_size(out) + 2 <= 9500
 
-    def test_long_parent_document_is_cut(self):
-        rows = [_row(0, "長" * 30000, doc=True), _row(1, "short")]
-        out = C.render_search(rows, [], max_chars=9500)
-        assert out.endswith(C.CUT_LINE) and C.context_size(out) + 2 <= 9500
+    def test_japanese_and_emoji(self):
+        rows = [dict(row(i), content="記憶😀\n" * 300) for i in range(8)]
+        out = context.render_search([], rows, [], max_chars=3000)
+        assert context.context_size(out) + 2 <= 3000
 
-    def test_step1_keeps_notices_and_weak(self):
-        rows = [_row(i) for i in range(10)]
-        weak = [_row(50, "weak keep")]
-        out = C.render_search(rows, weak, notices=["config_type: something"], max_chars=4000)
-        assert "config_type: something" in out and "weak keep" in out
-
-    def test_japanese_and_emoji_fit(self):
-        rows = [_row(i, "日本語😀" * 300) for i in range(10)]
-        out = C.render_search(rows, [], max_chars=3000)
-        assert C.context_size(out) + 2 <= 3000
-
-    def test_mcp_keeps_reminder(self):
-        rows = [_row(i) for i in range(20)]
-        out = C.render_search(rows, [], tail=_NUDGE_AFTER_SEARCH, max_chars=4000)
-        assert out.endswith(_NUDGE_AFTER_SEARCH)
-        assert C.context_size(out) + 2 <= 4000
+    def test_tail_is_kept_and_counted(self):
+        out = context.render_search([], self.rows, [], tail=tools._NUDGE_AFTER_SEARCH, max_chars=3000)
+        assert out.endswith(tools._NUDGE_AFTER_SEARCH) and context.context_size(out) + 2 <= 3000
 
 
 class TestHookUsesLimit:
-    def test_hook_block_is_limited_and_manual_is_not(self, cfg, monkeypatch):
-        from n3mc_mcp import cli
+    def test_hook_sends_the_limit_and_search_does_not(self, monkeypatch, capsys):
         bodies = []
-
-        def fake_post(port, path, body, timeout=30):
-            bodies.append((path, body))
-            return 200, {"text": "ok"}
-
-        monkeypatch.setattr(cli, "_post", fake_post)
-        cli._hook_search(cfg, True, "question", "s1")
-        assert bodies[-1][1]["max_chars"] == 9500
-        assert bodies[-1][1]["no_model_wait"] is True
-        monkeypatch.setattr(cli, "ensure_server", lambda cfg, max_wait=60: True)
-        cli.cmd_search(cfg, "question", None, None, None)
-        assert "max_chars" not in bodies[-1][1]
-        assert "no_model_wait" not in bodies[-1][1]
+        monkeypatch.setattr(cli, "ensure_server", lambda *a, **k: True)
+        monkeypatch.setattr(cli, "_post", lambda port, path, body, timeout=30: (
+            bodies.append((path, body)) or (200, {"text": "t", "status": "saved"})))
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"prompt": "p"}).encode())))
+        cli.hook_submit()
+        cli.main(["--search", "p"])
+        searches = [b for path, b in bodies if path == "/search"]
+        assert searches[0]["max_chars"] == 9500 and "max_chars" not in searches[1]
 
 
 class TestConfigContextMaxChars:
-    def _load(self, isolate, value):
-        from n3mc_mcp.config import load_config
-        p = isolate["data"] / "config.json"
-        d = json.loads(p.read_text(encoding="utf-8"))
-        d["context_max_chars"] = value
-        p.write_text(json.dumps(d), encoding="utf-8")
-        return load_config()
-
     def test_default(self, cfg):
         assert cfg["context_max_chars"] == 9500
 
-    @pytest.mark.parametrize("bad", [1999, 10001, 9500.0, "9500"])
-    def test_rejected(self, isolate, bad):
-        c = self._load(isolate, bad)
-        assert c["context_max_chars"] == 9500
-        assert any(n.startswith("config_type") and "context_max_chars" in n for n in c["_notices"])
-
-    @pytest.mark.parametrize("ok", [2000, 10000])
-    def test_accepted(self, isolate, ok):
-        c = self._load(isolate, ok)
-        assert c["context_max_chars"] == ok and not c["_notices"]
+    @pytest.mark.parametrize("value,ok", [(1999, False), (10001, False), (9500.0, False), ("9500", False),
+                                          (2000, True), (10000, True)])
+    def test_range(self, data_dir, value, ok):
+        write_config(data_dir, context_max_chars=value)
+        loaded = config.load_config()
+        assert loaded["context_max_chars"] == (value if ok else 9500)
+        assert bool(loaded["_notices"]) != ok
