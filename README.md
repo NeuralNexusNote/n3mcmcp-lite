@@ -1,4 +1,4 @@
-# N3MemoryCore MCP Lite (n3mcmcp-lite) v2.2.2
+# N3MemoryCore MCP Lite (n3mcmcp-lite) v2.3.0
 
 **Give Claude Code a working memory that clears itself after 7 days — and the same memory in the Claude desktop app.**
 
@@ -37,9 +37,9 @@ Of the AI's memory, N3MC covers the **conversation history** layer (what was sai
    ```
 
 2. Make a folder: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mcmcp-lite`)
-3. Put the specification `N3MemoryCore_v2.2.2_MCP_Spec_EN.md` in that folder, and nothing else
+3. Put the specification `N3MemoryCore_v2.3.0_MCP_Spec_EN.md` in that folder, and nothing else
 4. Open Claude Code in that folder: in the Claude desktop app, open the **Code** tab, start a new session with **+ New**, choose **Local**, then **Open folder…** and pick the folder (in a terminal, change to that folder and run `claude`)
-5. Ask: "Please implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.2.2_MCP_Spec_EN.md`."
+5. Ask: "Please implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.3.0_MCP_Spec_EN.md`."
 6. When it is done, restart Claude Code (closing the window may not be enough: quit Claude from its icon under the "^" at the right end of the taskbar, or sign out of Windows once)
 
 After the restart, open the same session and send "I restarted". Claude Code checks that memory works and tells you what to do next.
@@ -194,7 +194,7 @@ an AI can generate the implementation from it. To do that:
    `C:\Users\<you>\n3mcmcp-lite`). The code is generated in this folder and
    stays in use after setup; do not delete or move it later.
 3. **Put the specification in it**: copy the downloaded specification
-   `N3MemoryCore_v2.2.2_MCP_Spec_EN.md` into that folder (put nothing else in it).
+   `N3MemoryCore_v2.3.0_MCP_Spec_EN.md` into that folder (put nothing else in it).
 4. **Open Claude Code in that folder**: in the Claude desktop app, open the
    **Code** tab at the top of the sidebar and start a new session with
    **+ New**. In the row under the prompt box, choose **Local** as the
@@ -202,7 +202,7 @@ an AI can generate the implementation from it. To do that:
    **Open folder…** and pick the folder from step 2. (In a terminal, change
    to that folder and run `claude`.)
 5. **Ask**: in the prompt box, send "Please implement n3mcmcp-lite according
-   to the specification `N3MemoryCore_v2.2.2_MCP_Spec_EN.md`."
+   to the specification `N3MemoryCore_v2.3.0_MCP_Spec_EN.md`."
 
 The AI first checks the folder, Python and Redis, then generates the package,
 runs `pip install -e .`, registers the hooks (`n3mc-lite --init`) in Claude
@@ -229,7 +229,7 @@ Then restart Claude Code, as in [Step 4 — Restart](#step-4--restart).
 ```
 
 The plugin registers the MCP server `n3mc-workingmemory` in Claude Code,
-as in v1.12.2. It runs through `uvx --from n3memorycore-mcp-lite==2.2.2 …`
+as in v1.12.2. It runs through `uvx --from n3memorycore-mcp-lite==2.3.0 …`
 (the version is pinned to the package version). A `SessionStart` hook
 pre-approves the memory tools.
 
@@ -282,7 +282,7 @@ Plugin users (no pip installation):
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"],
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.0", "n3mc-workingmemory"],
       "env": {
         "N3MC_AGENT_NAME": "claude-desktop"
       }
@@ -634,7 +634,7 @@ When a save must happen:
 
 ## Details
 
-Settings (`config.json`), how search results are ranked, multilingual handling, encoding safety, and how to develop and extend Lite are described in the specification `N3MemoryCore_v2.2.2_MCP_Spec_EN.md`. For the changes in each version, see `CHANGELOG.md`.
+Settings (`config.json`), how search results are ranked, multilingual handling, encoding safety, and how to develop and extend Lite are described in the specification `N3MemoryCore_v2.3.0_MCP_Spec_EN.md`. For the changes in each version, see `CHANGELOG.md`.
 
 ## Uninstall
 

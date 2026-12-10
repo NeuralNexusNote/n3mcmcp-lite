@@ -1,4 +1,4 @@
-# N3MemoryCore MCP-Lite v2.2.2 [Volatile Memory — hooks for Claude Code, MCP for other apps]
+# N3MemoryCore MCP-Lite v2.3.0 [Volatile Memory — hooks for Claude Code, MCP for other apps]
 > NeuralNexusNote™ プロダクト — **Lite（揮発型）版**
 
 > **本版の位置付け**：N3MemoryCore MCP の無償 Lite 版（ワーキングメモリ）。ストレージは **Redis Stack（RediSearch）**、各エントリに **7 日の TTL**、それ以上の永続性はありません。SQLite + sqlite-vec で永続保存する **Pro 版** との差別化を明確化しています。
@@ -161,9 +161,9 @@ docker start redis-stack
 1. **Redis Stack を起動**（上記）。
 2. **本仕様書を AI に読み込ませて実装を依頼**：
    1. **フォルダを作る**:エクスプローラーで、空のフォルダを 1 つ作ります(例:`C:\Users\<あなたの名前>\n3mcmcp-lite`)。コードはこのフォルダに作られ、セットアップのあとも使い続けます。あとで消したり動かしたりしないでください。
-   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
+   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
    3. **そのフォルダで Claude Code を開く**:Claude のデスクトップアプリで、サイドバー上部の **Code** タブを開き、**+ New** で新しいセッションを始めます。プロンプト欄の下の行で、環境は **Local** を選び、その横のフォルダの欄で **Open folder…** を選んで、1 のフォルダを選びます。(ターミナルで使うときは、そのフォルダに移って `claude` を起動します。)
-   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.2.2_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
+   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.3.0_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
 
    AI は最初にフォルダ・Python・Redis を確かめ([§1](#1-ビジョン) の「セットアップ前の確認」)、足りないものがあれば手順を示して止まります。AI がパッケージ構成・RediSearch インデックス作成・常駐サーバー・フック・CLI・MCP の薄いクライアントまで生成します。段階的な **実装 → デバッグ → 自律評価 → 品質レビュー** の 4 フェーズ・ワークフローは [付録 B](#付録-b推奨-ai-支援ワークフロー) を参照。
 3. **導入と登録(AI が行う)**：AI がプロジェクトルートで `pip install -e .` を実行し、`n3mc-lite --init` で Claude Code に**フック**を登録し、Claude デスクトップアプリが入っていれば、その設定ファイルに MCP の入口の項目(絶対パス入り)を書き込み(控えを取り、この項目だけを置き換える)、すべてが起動することを確かめます([§8「コード生成の後の自動登録」](#コード生成の後の自動登録方法-a--必須))。Claude Code はフックで、Claude デスクトップアプリは MCP でつなぎます。セットアップでは、Claude Code に MCP を登録しません。Claude Code の設定ファイルを自分で編集する必要はありません。
@@ -181,7 +181,7 @@ docker start redis-stack
      ```
    - **uvx**（事前インストール不要・分離環境 — [`uv`](https://docs.astral.sh/uv/) が必要）。Claude デスクトップアプリ向け：
      ```bash
-     uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-workingmemory
+     uvx --from n3memorycore-mcp-lite==2.3.0 n3mc-workingmemory
      ```
    - **Claude Code プラグインマーケットプレイス**（pip/uvx コマンドを手動で打つ必要なし — プラグインが MCP の入口を `uvx` で動かすが、`uv` は PATH に必要）：
      ```
@@ -213,7 +213,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 
 > **1. インストール先のフォルダの確認**：方法 A は、AI を開いているフォルダ(カレントディレクトリ)にコードを書き込む。書き込むのは `pyproject.toml`、`README.md`、`tests/`、`n3mc_mcp/` など §2 のファイルである。このフォルダはセットアップの後も使われ続ける。`pip install -e .` で入れた場合、フック・常駐サーバー・MCP の入口はこのフォルダのコードを実行するので、あとでフォルダを消したり移したりすると記憶が動かなくなる。
 > 1. カレントディレクトリの絶対パスを示し、次のメッセージを表示せよ。「N3MC Lite をこのフォルダに入れます: <絶対パス>。コードはここに置かれ、あとでこのフォルダを消したり移したりすると記憶のフックと記憶のサーバーが動かなくなります。続けますか? (yes/no)」。**利用者の答えを待て。**はっきり yes のときだけ続けよ。
-> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.2.2_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
+> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.3.0_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
 > 3. 以前のセットアップが入っているときは、そのことを(その `pyproject.toml` の版と一緒に)メッセージに書き、この指示書からコードを作り直すか、そのまま使うかを聞け。以前のセットアップは別の PC からコピーされたものかもしれない。`.mcp.json` や `.claude/settings*.json` にある絶対パスのうち、この PC に存在しないものは、サーバーを登録するとき(§8)にこの PC のパスに書き換えよ。存在しないパスを残してはならない。
 > 4. ホームフォルダそのもの(`~`)やシステムのフォルダには入れない。
 
@@ -260,9 +260,9 @@ n3memorycore-mcp-lite/
 ├── pyproject.toml                  # Package metadata and the five console scripts (below)
 ├── README.md / README_JP.md        # User guide (generated from this spec)
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v2.2.2_MCP_Spec_EN.md / _JP.md   # this specification
+├── N3MemoryCore_v2.3.0_MCP_Spec_EN.md / _JP.md   # this specification
 ├── n3mc_mcp/                       # Python package
-│   ├── __init__.py                 # Version marker (__version__ = "2.2.2")
+│   ├── __init__.py                 # Version marker (__version__ = "2.3.0")
 │   ├── __main__.py                 # Entry point: python -m n3mc_mcp (= the MCP thin client, run())
 │   ├── server.py                   # MCP thin client: stdio, tools/list, forwards tools/call to the resident server (§4.6); run()
 │   ├── tooldefs.py                 # The seven Tool definitions of §5 (3), shared by the thin client and the resident server
@@ -286,7 +286,7 @@ n3memorycore-mcp-lite/
 ├── tests/                          # pytest suite (§9)
 │   ├── conftest.py
 │   ├── test_database.py  test_processor.py  test_server.py  test_regressions.py
-│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_shaping.py
+│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_shaping.py  test_grounding.py
 └── examples/
     └── claude_desktop_config.json  # the desktop registration of §8 (no claude_code_mcp.json: Claude Code uses hooks)
 ```
@@ -308,13 +308,13 @@ n3memorycore-mcp-lite/
 
 **`pyproject.toml`**：公開リポジトリでは、今のファイル（ビルドバックエンド hatchling、メタデータ、キーワード、分類子、`[tool.hatch…]` の各節）を残し、下の項目だけを変える。**方法 A が空のフォルダに生成するとき**は、次のファイルを書いてから同じ項目を当てる：`[build-system]` `requires = ["hatchling>=1.21.0"]`、`build-backend = "hatchling.build"`。`[project]` `name = "n3memorycore-mcp-lite"`、`description = "N3MemoryCore MCP Lite - ephemeral 7-day hybrid-search memory over Redis Stack"`、`readme = { file = "README.md", content-type = "text/markdown" }`、`license = { file = "LICENSE" }`、`requires-python = ">=3.10"`、`authors = [{ name = "NeuralNexusNote" }]`、下の依存。`[tool.hatch.build.targets.wheel]` `packages = ["n3mc_mcp"]`。`readme` と `license` が指すファイルがないと、hatchling がメタデータを作れず `pip install -e .` は失敗する。そのため方法 A は、`README.md`（この指示書から書く短い利用案内）と `LICENSE`（Apache License 2.0 の全文）も書く。キーワード、分類子、URL は、手元へのインストールには要らない。プラグインのファイル（`plugins/…/plugin.json`、`.claude-plugin/marketplace.json`）は公開リポジトリだけのもので、方法 A は作らない。
 
-- `version = "2.2.2"`。
+- `version = "2.3.0"`。
 - `dependencies`：今の 6 つ（`mcp>=1.0.0,<2.0.0`、`redis>=5.0.0,<8.0.0`、`sentence-transformers>=2.7.0`、`uuid-utils>=0.6.0`、`platformdirs>=4.0.0`、`numpy>=1.26.0`）に、`fastapi>=0.110`、`uvicorn>=0.27`、`pydantic>=2.0`、`psutil>=5.9` を足す（下限は Free のもの）。
 - `[project.optional-dependencies] dev`：`httpx>=0.27` を足す（FastAPI の `TestClient` 用）。
 - `[project.scripts]`：上の表の 5 つのスクリプト。
 - 分類子 `Operating System :: OS Independent` を、`Operating System :: Microsoft :: Windows` と `Operating System :: POSIX :: Linux` に変える（macOS は対象外）。
 
-`.claude-plugin/marketplace.json` の `metadata.version` と、`plugins/n3mc-workingmemory/.claude-plugin/plugin.json` の `version` は、パッケージのバージョン（`2.2.2`）である。**`uvx` のコマンドは同じバージョンに固定する**。この文書にあるすべての `uvx --from n3memorycore-mcp-lite==<version>`（プラグインの MCP の入口、ルールファイルの `{cli}`、デスクトップの登録）は、パッケージのバージョンを書く。リリースでは、これらすべてを 2 つの `version` フィールドと一緒に変える。固定しないと、プラグインと pip のインストールが別のバージョンを動かしうる。それらのサーバーは `code_version` が違うので、互いを置き換え合う（§4.6）。
+`.claude-plugin/marketplace.json` の `metadata.version` と、`plugins/n3mc-workingmemory/.claude-plugin/plugin.json` の `version` は、パッケージのバージョン（`2.3.0`）である。**`uvx` のコマンドは同じバージョンに固定する**。この文書にあるすべての `uvx --from n3memorycore-mcp-lite==<version>`（プラグインの MCP の入口、ルールファイルの `{cli}`、デスクトップの登録）は、パッケージのバージョンを書く。リリースでは、これらすべてを 2 つの `version` フィールドと一緒に変える。固定しないと、プラグインと pip のインストールが別のバージョンを動かしうる。それらのサーバーは `code_version` が違うので、互いを置き換え合う（§4.6）。
 
 **そのまま残すファイル（この指示書からは作らない）**：`SECURITY.md`、`CONTRIBUTING.md`、`.github/`（issue と PR のテンプレート、`workflows/test.yml`、`workflows/pypi-publish.yml`、`workflows/mcp-registry-publish.yml`）、`server.json`（MCP レジストリの項目）、`.gitignore`、評価用スクリプト `tests/eval_*.py`、`tests/test_cross_session.py`。コードを作り直しても、これらを消したり書き換えたりしてはならない。`.github/workflows/test.yml` の CI マトリクスを手で直すときは、Windows と Linux だけを並べる。
 
@@ -578,6 +578,8 @@ $$time\_decay = 2^{-\frac{days\_elapsed}{half\_life\_days}}$$
 
 設定で `lexical_rerank_enabled: false` にするとこのパスをスキップし、ハイブリッドスコアのみで並び替える。
 
+**語に分けるのは 1 回の検索で 1 度**：1 回の検索の中では、質問の語と句（NFKC にして前後の空白を除き、小文字にしたもの）を初めに 1 度だけ作る。各行の本文の語と、NFKC にして小文字にした本文も、同じ本文については 1 度だけ作り（本文から引く辞書に入れる）、普通の行の順位付けと弱い候補の順位付け（§3.14 手順 6）で使い回す。辞書は検索が終われば捨て、検索をまたいでは持たない。`lexical_bonus(query, content, weight, phrase_weight)` は、分けたあとの値から加点を計算する `lexical_bonus_from(query_tokens, phrase, content_tokens, lowered, weight, phrase_weight)` を呼ぶ形にする。式と結果は変わらない。§3.7 の `cjk_bigram_expand` は、CJK の連なりを `_CJK_RANGES` と同じ範囲の文字クラスを持つ 1 つの正規表現で取り出す（1 文字ごとに範囲を調べない）。出力は 1 文字ごとに調べる形と 1 文字も違わない。理由：親ドキュメントの加点は全文に対して計算するので、長い記録が多いと、語に分ける処理が検索の時間のほとんどを占める（実測：中央値 2,533 字の返答 67 件を足した状態で、短い質問の検索の中央値が 277 ms から 93 ms、2,000 字の発言で 773 ms から 172 ms）。
+
 **`min_score` フィルタは語彙リランクの後に、`filter_score` に対して適用する（下記）。** 融合スコアが `min_score` 直下の候補でも、フレーズ一致・coverage によるリランク加点で閾値を超えれば結果に残せるよう、スコアフロアによる足切りは融合時点ではなくリランク**後**に行う。融合時点で枝刈りすると、埋め込みが弱いがクエリ句を完全に含むレコードをリランクが救済する前に捨ててしまうため、この順序が重要である（[§6](#6-設定) `min_score`）。
 
 **`filter_score` — 下限で判定する値**：各候補は 2 つの値を持つ。
@@ -677,6 +679,8 @@ fts_query = f"(@content_fts:({q}) | @content_ngram:({q}))"
 
 > **⚠️ 理由**：親と `docsha:` を先に書き、そのあとでチャンクの埋め込みを計算してチャンクを書くと、その間で失敗した（接続断、埋め込みの例外）とき、チャンクのない親とガードが残る：文書は見つからず（検索はチャンクにしかヒットしない）、再保存は 7 日間 `duplicate` で拒否される。
 
+> **⚠️ 1 レコードは 1 回の `HSET` で書く**：`SAVE_WITH_GUARD` は、レコード（親ドキュメントとチャンクのそれぞれ）の項目と値の組を、**1 回の** `HSET` にまとめて渡す（Lua では `redis.call('HSET', KEYS[k], unpack(ARGV, i, i + 2 * n - 1))`）。項目ごとに `HSET` を分けて呼んではならない。**理由**：RediSearch は `HSET` のたびにそのハッシュを索引に入れ直し、古い項目はガベージコレクタが動くまで残る（§3.6 の「検索はレコードに何も書かない」と同じ仕組み）。分けて書くと、保存した直後からキーワードの点数が壊れ、検索がベクトルだけになる（実測：4 件で、1 件を 3 回の `HSET` で書くと、スコアラー `BM25` の点数は 0.0。1 回なら 0.637）。
+
 > **⚠️ 近似（類似度）による重複拒否は行わない**：既存エントリとの `cos_sim >= 0.95` を理由に新規エントリを拒否してはならない（短文でも文書全体でも）。`multilingual-e5` ではこの閾値で「同じ内容の再保存」と「更新版」「形が同じ別項目」を区別できない。新しい値で保存し直した事実（「予算は 100」の後の「予算は 120」）や、数値を少し変えて作り直した設定資料は 0.95 以上になり、**新しい版が黙って捨てられる** — ユーザーの最新の決定がメモリに届かない。完全一致の重複のみを拒否する。両方の版が返ってきた場合、`search_memory` は最新の版を先頭に置き、`saved=` 時刻を表示する（[§3.14](#314-検索結果の整形)）。設定キー `dedup_threshold` は無視される。
 
 > **⚠️ 1 つの Redis は 1 つのインストールで使う**：ガード `mem:sha:<sha1>` と `docsha:<sha1>` は本文だけから作り、`owner_id` を含まない。1 つのインストールが使う Redis（この指示書が説明する形：1 台の PC、専用のコンテナ、1 つの `config.json`）では、これが上の「完全一致の重複」の規則になる。2 つの `owner_id` が 1 つの Redis を使う場合 — 何台かの PC や何人かが同じ Redis を指している、または古い記録が残ったまま `config.json` が作り直されて `owner_id` が新しくなった場合 — 一方のオーナーが保存した本文は、もう一方には `duplicate` と答え、ガードが記録と一緒に切れるまで（`ttl_seconds`、既定 7 日）もう一方のオーナーには何も保存しない。何も消えない。Lite 版はこの設計のままとする。インストールごとに 1 つの Redis を使うこと。
@@ -754,6 +758,8 @@ fts_query = f"(@content_fts:({q}) | @content_ngram:({q}))"
 Lite 版の `repair_memory` ツールは **冪等な薄い操作**：再度 `ensure_index()` を呼び、**欠けているベクトルを付け足す**。移行マーカー無し、FTS 再構築無し — 存在している Redis レコードは RediSearch サイドチャネルですでにインデックス化されており、失効レコードは単に消えている。
 
 **再埋め込み**：モデルが使えない間に保存したエントリ（§3.9 手順 4）には `embedding` フィールドがなく、BM25 でしか見つからない。モデルが使えるとき、`repair_memory` は `mem:*` を `SCAN` し（`mem:sha:*` は飛ばす）、設定の `owner_id` のハッシュで `embedding` のないものを最大 200 件、`embed(content)`（passage プレフィックス）を計算し、そのフィールドを条件付きスクリプト `HSET_IF_EXISTS`（§3.3）で書く — TTL は変えない。`SCAN` から書き込みまでの間に失効したレコードは飛ばし（スクリプトが 0 を返す）、`reembedded` に数えない。ただの `HSET` だと、`embedding` だけを持つ TTL のないハッシュとして作り直してしまう。モデルが使えなければ何も再埋め込みしない。応答は `"message": "index ensured"` のままで、`"warning": "embedding_unavailable"` とモデルの `detail` を加える（§3.9 手順 4）。
+
+**再埋め込みのあとの索引の作り直し**：1 件以上を再埋め込みしたとき（`reembedded` が 1 以上）は、答える前に索引を作り直す：`FT.DROPINDEX n3mc_idx`（`DD` を付けない。レコードは消えない）、続いて `ensure_index()` で `FT.CREATE`。そのあと、`FT.INFO` の `indexing` が 0 になるまで、最大 5 秒（`REINDEX_WAIT_SECONDS`）待つ。既存の索引のベクトルの次元が `embedding_dim` と違うとき（`index_dim_mismatch`、§3.9）は作り直さない（古い次元のベクトルを持つレコードを入れ直さない。どうするかは利用者が決める）。理由：索引に入っているハッシュに `embedding` を書くと、RediSearch はそのハッシュを入れ直し、置き換えられた古い項目が、そのレコードの語の BM25 を下げる（§3.6 と同じ仕組み）。ガベージコレクタは、そうした文書がたまるまで動かない。そのため、モデルの読み込み中にフックが保存した記録は、修復のあとキーワードで見つかりにくくなる（実測：6 件を修復すると 3.46 → 1.32。60 秒待っても、ガベージコレクタを呼んでも、レコードを削除して 1 回の `HSET` で書き直しても戻らず、索引を作り直すと 3.46 に戻る）。作り直している間（ふつうは 1 秒未満）の検索は、まだ読み込んでいないレコードを返さないことがある。フックは修復のすぐあとに検索するので、読み込みが終わるまで待ってから答える。
 
 返却形：成功時 `{"status": "ok", "message": "index ensured", "reembedded": N, "remaining": M}`（`remaining` = この呼び出しのあともベクトルのないエントリの数で、走査しながら数える。0 より大きければもう一度呼ぶ）、失敗時 `{"status": "error", "message": "<詳細>"}`。
 
@@ -973,12 +979,24 @@ KNN の候補をそのまま全部順位付けしてはならない。`multiling
    - 0.98 は `multilingual-e5-base` での計測値：同じ設定の作り直し → 1.0、形が同じで値が違う設定 → 0.88〜0.91、1 つの長い返答内の別項目 → 最大 0.95。
 5. **相対カット** — **`filter_score`** が最も高い `filter_score` × `relative_min_score_ratio`（既定 `0.6`）未満の結果を落とす。ただし `_version_group` の印が付いた行は除く（旧版を新版の隣に残すため）。`0.0` で無効化。手順 4 は各位置の `score` をそのままにして行を動かすが、`filter_score` も同じように位置と一緒に残る。
    - **5a. 完全に同じ content の集約** — content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim` と `keyword_relevance` のもとの値、`_version_group`）はその位置の行のままにし（その位置の行にない値は持たせない）、**それ以外のすべての値**（`id`、`timestamp`、`timestamp_epoch`、`turn_id`、`session_id`、`agent_name`、`parent_id` など）は**新しい記録**（`(timestamp_epoch, id)` が新しい行）から取る。フックの記録は往復ごとに重複を判定する（§3.8）ので、「はい」のような同じ発言は往復ごとに別の記録になり、同じ文が何行も並ぶ。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `turn_id` は古い記録のものになり、表示の出典と、`id` で引いた記録が食い違う。
-   - そのあと、普通の行を `limit` 件に切り詰める。
-6. **弱い候補による最低件数の補充** — 手順 5a の後に残った結果が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
+   - そのあと、普通の行を `limit` 件に切り詰める。切り詰めは、すべての普通の行を確かめる手順 5b のあとに行う。
+   - **5b. 問われた語の確認**（`grounding_check_enabled`、既定 `true`） — 短い事実の質問に、話題が同じだけで問われたことを含まない行（「猫の誕生日はいつ？」に対する「猫の名前はモカ」）を、答えとして出さない。`limit` で切り詰める前に、質問から**問われている語**（`asked_terms`、下）を取り出す。空でなければ、普通の行のうち次のどれにも当たらない行を普通の行から外し、残った普通の行を `limit` 件に切り詰める。外した行の場所には、答えを含む次の行が入る。外した行のうち、この手順の前に先頭から `limit` 件の中にあったものは、手順 6 の弱い候補の先頭に、元の順のまま置く（`_weak` の印を付ける。`score` と `filter_score` は変えない）。それ以外の外した行は捨てる。`false` ではこの手順を行わない（そのまま `limit` 件に切り詰める）。
+     - 問われている語がすべて行の本文にあり、質問が値の種類を問うとき（`asked_kind`、下）は、その種類の値が本文にある。本文は先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、NFKC にして小文字にする。ASCII の語は語の初め（直前が英小文字・数字でない位置）から始まる文字列として探し、`ing`・`ed`・`es`・`s` で終わる語は、その語尾（この 4 つのうち最初に当たるもの）を除いて 3 文字以上残るとき、除いた形でもよい（`nodes` は `three node` に、`node` は `nodes` に、`launching` は `launch` に、`owns` は `owner` に当たる。`ip` は `ship` に当たらない）。それ以外の語は部分文字列として探す。語 `名前`・`name`・`called`・`named` は、本文に名付けの言い方（`という`・`って名`・`と呼`・`名前`・`名は`・`名を`、または語として `named`・`called`・`name`・`names`）があれば、あるものとする（「コロという柴犬」は「犬の名前は？」に答えている）。
+     - 行の `cos_sim` が `vector_min_cos` + 0.05（既定で 0.88）以上である（別の語で言い換えた答え）。
+     - 語を比べられない：質問に CJK の文字（§3.7 の `_is_cjk`）がなく、本文の文字（`isalpha()` が真の文字）のうち CJK の文字の割合が 0.3 以上（英語の質問と、主に日本語で書いた記録）。また、本文に CJK の文字が 1 つもないときは、CJK の文字を含む語は確かめない（その語はあるものとする）。
+   - **問われている語**（`asked_terms(query)`）：質問を NFKC にして前後の空白を除く。空、改行を含む、または末尾以外に `。` があるときは、語はない（空のリスト）。
+     - **CJK の文字を含む質問**：40 文字を超えれば空。末尾の `？?!！。.` と空白を除いた本文で、漢字（`一`〜`鿿`、`々`・`〆`・`ヶ`）・カタカナ（`ァ`〜`ヺ`、`ー`）・ASCII の英数字の直後にある最初の `とは`・`って`・`は` を**主題の印**とする。主題の印の後ろに疑問の語（`何`・`なに`・`なん`・`誰`・`だれ`・`いつ`・`どこ`・`いくら`・`いくつ`・`どう`・`どんな`・`どれ`・`どの`・`どちら`）があるか、質問が `？` か `?` で終わるときは、主題の印より前の部分から語を取る。それ以外は主題の部分を使わない。語は、漢字の続き、2 文字以上のカタカナの続き、ASCII の英数字で始まり英数字と `._+#=/-` が続くもの、ハングル（`가`〜`힯`）の続きである。質問が `？`・`?`・`か` で終わるときは、本文の `何` のあとに（空白 1 つまでをはさんで）続く漢字・カタカナ・ASCII の英字の続きも語にする（`何泊` の `泊`、`何歳` の `歳`。主題の部分からは、この `何…` を除いてから語を取る）。主題の語、続いて `何` のあとの語の順に並べ、`何`・`誰`・`方`・`事`・`物`・`時`・`人` だけの語は捨てる。名詞だけの句（「森下さんの電話番号」）は語を持たない。フックでは「README の修正」のような依頼と区別できないためである。
+     - **それ以外の質問**：15 語以上、または `.`・`!`・`?` のあとに空白と次の文が続くときは空。末尾の `?!.` を除いた本文が `what` か `which` で始まるとき（`is`・`are`・`was`・`were` が続いてもよい）、そのあとから `do`・`does`・`did`・`is`・`are`・`was`・`were`・`has`・`have`・`can`・`should`・`will`・`would` の語の前までを名詞句とする（なければ末尾まで）。`how many` / `how much` で始まるときは、そのあとから `do`・`does`・`did`・`is`・`are`・`was`・`were`・`has`・`have`・`can`・`will` の語の前までを名詞句とする。大文字と小文字は区別しない。名詞句の語（ASCII の英数字で始まり英数字と `._+#=/-` が続くもの）の最初が `do`・`does`・`did`・`you`・`we`・`i`・`should`・`can`・`could`・`would`・`will`・`shall`・`if`・`about`・`happens`・`happened`・`else` なら空（「What do you think about …」は保存した事実を尋ねていない）。そうでなければ、機能語（`a`・`an`・`the`・`of`・`on`・`in`・`for`・`at`・`to`・`from`・`by`・`with`・`about`・`is`・`are`・`was`・`were`・`be`・`do`・`does`・`did`・`we`・`our`・`us`・`i`・`my`・`you`・`your`・`it`・`its`・`this`・`that`・`these`・`those`・`and`・`or`）を除いた語。本文が `who`・`whom`・`where`・`when`・`how long`・`how often`・`how old` で始まるとき（大文字と小文字は区別しない）は、残りから語を取る。残りの最初の語が `is`・`are`・`was`・`were`・`do`・`does`・`did`・`will`・`would`・`can`・`could`・`should`・`has`・`have`・`had`・`shall`・`may`・`might`・`must` なら、その語を除く。続く語が `we`・`you`・`they`・`i`・`he`・`she`・`it` なら、その語と次の 1 語を除く（「when will we upgrade numpy」→ `numpy`。主語と動詞は問われていない）。そうでなく、`do`・`does`・`did` のあとに 2 語以上残るときは最後の語を除く（動詞。「how long does the CI pipeline take」→ `CI`・`pipeline`）。`is`・`are`・`was`・`were` のあとに 3 語以上残り、最後の語が `ed` か `en` で終わるときは、その語を除く（分詞。「where are the database backups stored」→ `database`・`backups`）。残った語から、上の機能語と `we`・`you`・`they`・`i`・`he`・`she`・`it` を除いたものが語である。助動詞がなければ残りをそのまま使う（「Who approved the marketing budget?」→ `approved`・`marketing`・`budget`）。理由：名詞句は対象を示し、`who` の動詞は問われていることを示す。形を変えた動詞や分詞は、答えでは別の語になることが多い（「stored」に対する「copied」）。`why` の質問は空（説明は質問の語をくり返さないことが多い）。
+     - **CJK の文字を含む質問（続き）**：主題の印が見つからず、質問が `？` か `?` で終わり、末尾の記号を除いた本文が `は` で終わるときは、その `は` より前を主題の部分とする（ひらがなのあとの主題の印、「好きなおやつは？」）。主題の部分がひらがなで終わるときは、そのひらがなの続きを `の`・`な`・`を`・`が` で区切った最後の部分も、2 文字以上なら語にする（中心の名詞。「好きなおやつ」→ `おやつ`）。ほかの主題の語のあとに置く。
+     - **問われている値の種類**（`asked_kind(query)`）：質問を NFKC にして小文字にし、次の最初に当たるものとする。`いつまで`・`何日間`・`何年間`・`何か月`・`何ヶ月`・`どのくらいの期間`、または先頭の `how long` → **期間**。`頻度`・`何回`、または先頭の `how often` → **頻度**。`いくつ`・`いくら`、または先頭の `how many`・`how much`・`how old` → **数量**。`いつ`・`何時`・`何日`・`何月`・`何年`、または先頭の `when` → **時**。どれでもなければ種類はない。行の本文には次のものが要る。数量：数（数字、`一二三四五六七八九十百千万億` のどれか、`three`・`dozen` のような英語の数の語）。期間：数のあとに時の単位（`秒`・`分`・`時間`・`日`・`週`・`か月`・`ヶ月`・`月`・`年`・`泊`、`second`・`minute`・`hour`・`day`・`week`・`month`・`year`・`night` とその短い形）、または `forever`・`永久`・`無期限`・`ずっと`。頻度：`毎`・`ごと`・`おき`・`回`、`every`・`daily`・`weekly`・`monthly`・`once`・`twice`・`per`・`times` など、または期間。時：数字のあとに `時`・`日`・`月`・`年`・`:`・`am`/`pm`/`st`/`nd`/`rd`/`th`、または日時の語（`曜`・`今日`・`明日`・`来週`・`来月`・`来年`・`毎`・`朝`・`夜`・`午前`・`午後`・季節、`today`・`tomorrow`・`next`・`last`・曜日や月の名前・`morning`・`evening`・`weekend`・`q1`〜`q4` など）。理由：その種類の値がない、対象についての記録（「ミカンの箱はいくつ？」に対する「ミカンの箱は玄関の棚にしまった」、「How long are backups retained?」に対する「backups are copied to S3」）は、語がすべてあっても質問に答えていない。
+     - 例：「猫の誕生日はいつ？」→ `猫`・`誕生日`。「北海道で何泊した？」→ `泊`。「N3MC Pro のライセンスは？」→ `N3MC`・`Pro`・`ライセンス`。「What is the IP address of the staging server?」→ `IP`・`address`・`staging`・`server`。「How many nodes does the production API run on?」→ `nodes`。「実家の犬の好きなおやつは？」→ `実家`・`犬`・`好`・`おやつ`。「Who approved the marketing budget?」→ `approved`・`marketing`・`budget`。「How long are database backups retained?」→ `database`・`backups`（期間を問う）。「コミットお願いします」「README の修正」「何回もテストを流して」「What do you think about the logo?」「Why did the staging release break?」→ 空。
+   - 理由：`multilingual-e5-base` では、同じ対象の別のことを尋ねる質問と、その対象の記録のコサインが、答えのある質問と同じくらい高い（0.83〜0.86）。下限や相対カットでは分けられないので、問われている語が本文にあるかを見る。外した行も弱い候補の先頭に残るので、別の語で答えた記録を外しても、LLM は次の見出しの下で読める。フックの普段の発言（長い文、依頼）には効かない。
+6. **弱い候補による最低件数の補充** — 手順 5b の後に残った普通の行と、手順 5b で弱い候補に回した行の数の合計が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 2 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。BM25 のみの行としての `0.0` ではない）と、`min_score`（手順 3）・相対カット（手順 5）で落ちた結果。手順 2 で落ちて BM25 にもヒットした行は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` と `score` は、普通の行と同じ親ドキュメントの解決（§3.11）と語彙リランクを通して §3.6 の式で計算する。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルのコサイン距離では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の行と同じく効く（弱い候補も同じ事前フィルタ済みのクエリから来る）。
    - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp_epoch, id)` の新しいほうが先）。`score` は `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
-   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5a の後の普通の行の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5c の後の結果（5c で弱い候補にした行を含む）と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5c の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
+   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5a の後の普通の行の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5a の後の普通の行と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5a の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
    - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補、content がすでに結果にある行（足した弱い候補を含む）と完全に同じ候補は飛ばして次を見る（手順 5a と同じ考え方）。
+   - 手順 5b で回した行は、ここで足す行より前に来る。それらはすでに結果にある行として数え（親ドキュメント、`id`、content の重複の判定にも使う）、関連語の加点の種の行（手順 5a の後の普通の行の先頭 3 行）にも含まれる。
    - 合計が `min(min_results, limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける。弱い候補は常に普通の行のすべてより後に来る。
    - 検索は、普通の行にも弱い候補にも何も書かず、どの行の TTL も変えない（§3.3／§3.4／§3.6）。
    - `min_results: 0` ではこの手順を行わない。**空のクエリ、または空白だけのクエリでも行わない**（弱い候補は足さない）：空のクエリでもベクトル検索は空文字列を埋め込んで行を返すので、中身のないクエリに補充しても雑音が増えるだけである。
@@ -1266,7 +1284,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 | `POST` | `/shutdown` | `_stop_stale_server` | `{"root": str}` | `{"status": "ok"}`。`root` がサーバーのものでなければ 403（§3.15） |
 | `POST` | `/buffer` | フック（`--hook-submit`、`--save-claude-turn`） | `{"content": str, "role": "user" \| "claude", "agent_name": str?, "session_id": str?, "turn_id": str?, "no_model_wait": bool?, "written_at": number?}` | `save_memory` の結果の dict（§3.16）、HTTP 200。`no_model_wait: true`（フックは必ず送る）：モデルを待たない（§3.9）。`written_at`：TTL を数え始める時刻（UNIX 秒、§12.6）。Redis に届かない → 503 で `{"status": "error", "saved": false, "reason": "<hint>"}` |
 | `POST` | `/search` | `--hook-submit`、`--search` | `{"query": str, "session_id": str?, "since": str?, "until": str?, "limit": int?, "max_chars": int?, "no_model_wait": bool?}` | `{"text": "<# Recalled Memory Context block>"}`（§12「検索の出力」）。`no_model_wait: true`（`--hook-submit` だけが送り、`--search` は送らない）：モデルを待たない（§3.9）。サーバーはフックと `--search` をこの項目だけで見分け、`max_chars` では見分けない。`max_chars` がある → §3.17 の上限。ない → 上限なし。読めない `since` / `until`、または `since` が `until` より後 → 400 で `{"detail": "<the Error: text of §4.3.1>"}`。Redis に届かない → 503 で `{"detail": "<hint>"}` |
-| `POST` | `/repair` | `--hook-submit` | `{}` | §3.10 の `repair_memory` の結果の dict（1 回の呼び出し：`ensure_index()` と最大 200 のベクトル）。修復は 1 つのサーバーのプロセスで同時に 1 つだけ：動いている間の別の呼び出しは、すぐに `{"status": "ok", "message": "repair already running", "reembedded": 0, "remaining": 0}` を返す。Redis に届かない → 503 で `{"status": "error", "message": "<hint>"}` |
+| `POST` | `/repair` | `--hook-submit` | `{}` | §3.10 の `repair_memory` の結果の dict（1 回の呼び出し：`ensure_index()` と最大 200 のベクトル。再埋め込みがあれば索引を作り直し、読み込みを最大 5 秒待つ）。修復は 1 つのサーバーのプロセスで同時に 1 つだけ：動いている間の別の呼び出しは、すぐに `{"status": "ok", "message": "repair already running", "reembedded": 0, "remaining": 0}` を返す。Redis に届かない → 503 で `{"status": "error", "message": "<hint>"}` |
 | `POST` | `/tools/{name}` | MCP の薄いクライアント（`nudge=1`）、CLI（`nudge=0`） | ツールの引数を 1 つの JSON オブジェクトで（それ以外は `{}` として読む） | `{"text": "<the tool's result text>"}`、常に HTTP 200（エラーは §4.3 / §4.4 と同じく文の中にある）。ハンドラは §4.3 のハンドラで、呼び出しごとの `ensure_connected()` と §3.9 のバックエンドエラーを含む。`search_memory` には §3.17 の大きさの上限が加わる。クエリパラメータ `nudge`（既定 `1`）：`0` なら §5 (2) のリマインダを付けない |
 
 - **ほかのエンドポイントはない。** Free の `/list` は要らない（一覧は `list_memories` ツール）。Free の Pro 専用の `/delete`、`/gc`、`/import` はない（削除は `delete_memory` / `delete_memories_by_session` ツール。レコードは Redis が自分で失効させる）。
@@ -1322,7 +1340,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 
 - **フックのないアプリでは、保存はモデル次第である**（§11）。指示とリマインダが保存を頼む。会話を丸ごと残せるのは Claude Code だけである。
 - **常駐サーバーが動けなければならない**（§2 の依存パッケージを持つ Python）。起動できないときは、検索は上のエラーを返し、保存はベクトルなしで入る。
-- **すべてのクライアントに 1 つのインストール。** フック・CLI・薄いクライアントは、同じコードを動かさなければならない。別のバージョンの写しは別の `code_version` を持ち、呼び出しのたびに互いのサーバーを置き換え合う（§3.15）。デスクトップアプリは、フックが使うのと同じスクリプトのフォルダの絶対パスで登録する。プラグインの利用者は、同じ `uvx --from n3memorycore-mcp-lite==2.2.2 …` の形で登録する（§8）。プラグインの `uvx` のコマンドはパッケージのバージョンに固定されている（§2）。そのため、どちらもこのリリースを使う限り、プラグインとデスクトップアプリは同じバージョンを動かす。
+- **すべてのクライアントに 1 つのインストール。** フック・CLI・薄いクライアントは、同じコードを動かさなければならない。別のバージョンの写しは別の `code_version` を持ち、呼び出しのたびに互いのサーバーを置き換え合う（§3.15）。デスクトップアプリは、フックが使うのと同じスクリプトのフォルダの絶対パスで登録する。プラグインの利用者は、同じ `uvx --from n3memorycore-mcp-lite==2.3.0 …` の形で登録する（§8）。プラグインの `uvx` のコマンドはパッケージのバージョンに固定されている（§2）。そのため、どちらもこのリリースを使う限り、プラグインとデスクトップアプリは同じバージョンを動かす。
 
 ---
 
@@ -1953,6 +1971,7 @@ _SOFT_BREAKS = (
   "chunk_threshold":          400,
   "chunk_overlap":            100,
   "lexical_rerank_enabled":   true,
+  "grounding_check_enabled":  true,
   "rerank_weight":            0.3,
   "rerank_phrase_weight":     0.2,
   "b_session_match":          1.0,
@@ -1980,6 +1999,7 @@ _SOFT_BREAKS = (
 - `chunk_threshold` / `chunk_overlap` — スライディングウィンドウのサイズとオーバーラップ（既定 400 / 100 文字）。本文長がこの閾値を超えた場合に親ドキュメント＋チャンク化（[§3.11](#311-全文再現親ドキュメントチャンクパターン)）に入る。
 - `access_count_enabled`、`access_count_weight`、`access_count_max_boost`、`ttl_refresh_top_k`、`ttl_refresh_on_search` は設定の項目ではない：検索はレコードに何も書かない（[§3.6](#36-ランキング式)）。今ある `config.json` に残った値は、`config_type` の通知を出さずに無視する（消さなくてよい）。
 - `lexical_rerank_enabled` / `rerank_weight` / `rerank_phrase_weight` — 融合スコア後の軽量語彙リランカー（[§3.6](#36-ランキング式)）。`false` で融合スコアをそのまま使う。
+- `grounding_check_enabled` — 短い事実の質問で、問われている語を本文に持たない行を弱い候補に回す（既定 `true`、[§3.14](#314-検索結果の整形) の手順 5b）。`false` で回さない。設定ファイルにこのキーがない `config.json` は、次の起動で既定値で補われる。
 - `b_session_match` / `b_session_mismatch` — ランキング式の `b_session` 係数（[§3.6](#36-ランキング式)）。検索リクエストの `effective_session`（呼び出し時引数 → `N3MC_SESSION_ID` 環境変数 → プロセス起動時 UUID）と行の保存時 `session_id` を比較し、一致なら `b_session_match`（既定 `1.0`）、それ以外なら `b_session_mismatch`（既定 `0.6`）を最終スコアに乗算する。両方を `1.0` に設定すれば実質無効化（全行対称）。
 - `skip_code_blocks` — `true` のとき `save_memory` はトリプルバッククォートフェンス（```` ``` ````）を含む本文を拒否し、`{"status": "skipped_code", "saved": false}` を返す。既定は `false`（FastAPI 時代の N3MemoryCore に倣い「コードをメモリに入れたくない」ユーザー向けのオプトイン）。ヒューリスティックはフェンス記号のみ — 散文とコード混在でも一括拒否である。`false` のときは、コードブロックを `[code omitted]` に置き換えて保存する（§3.13）。LLM は §5 の指示で、`skipped_code` を受けた同一ペイロードを再送せず、代わりにコードの要約散文を保存するよう誘導される。
 - `server_port` — 常駐サーバーのポート（既定 `18524`、§3.15）。Free は 18520、Pro は 18521、PostgreSQL 版は 18522、Ollama 版は 18523 を使う。1 台の PC では、N3MC の製品ごとに自分のポートを持たせる（§14）。
@@ -2087,7 +2107,7 @@ pip でのインストール（絶対パスと `env`）：
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"],
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.0", "n3mc-workingmemory"],
       "env": {
         "N3MC_AGENT_NAME": "claude-desktop"
       }
@@ -2127,7 +2147,7 @@ Claude Code は、フック（すべてのメッセージと応答を保存し�
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"]
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.0", "n3mc-workingmemory"]
     }
   }
 }
@@ -2162,7 +2182,7 @@ python "${CLAUDE_PLUGIN_ROOT}/hooks/install_permissions.py" || py "${CLAUDE_PLUG
 `<FALLBACK>` は、下の「自動許可」にあるフォールバックの JSON の文（`\"` のエスケープ込み）である。
 
 - 常駐サーバーは、MCP の入口が自分の `sys.executable` で起動する（`-m n3mc_mcp.cli --run-server`、§3.15）。つまり `uvx` の環境の中で動く。
-- `--uvx` は、`uvx` で動くフックの入口（手で `uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-lite-hook --uvx` と登録したもの）に、ルールファイルを `uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-lite` のコマンドの形で書くよう伝える（§12）。これがなければ `python -m n3mc_mcp.cli` の形を使う（pip のインストール）。
+- `--uvx` は、`uvx` で動くフックの入口（手で `uvx --from n3memorycore-mcp-lite==2.3.0 n3mc-lite-hook --uvx` と登録したもの）に、ルールファイルを `uvx --from n3memorycore-mcp-lite==2.3.0 n3mc-lite` のコマンドの形で書くよう伝える（§12）。これがなければ `python -m n3mc_mcp.cli` の形を使う（pip のインストール）。
 - **`uvx` の起動時間（Windows 11、uv 0.11.7、パッケージは uv のキャッシュに入っている。1 回の慣らしの後の 10 回の中央値）**：システムの Python で `python -c pass` は 125 ms。`uvx --from n3memorycore-mcp-lite==2.0.2 python -c pass` は 316 ms。`uvx --from n3memorycore-mcp-lite==1.12.2 python -c "import n3mc_mcp.config"` は 503 ms。したがって `uvx` は、起動ごとに約 0.19 秒を足す（プラグインの MCP の入口は、セッションごとに 1 回起動する）。計測していないもの：パッケージのダウンロードや更新が要る実行、Linux。`uvx` のコマンドはパッケージのバージョンに固定する（§2）。
 
 **(b) pip**
@@ -2324,14 +2344,15 @@ n3mcmcp-lite/
     ├── test_mcp_client.py   # Layer 8: MCP thin client
     ├── test_context_limit.py # Layer 9: context size limit
     ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
-    └── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
+    ├── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
+    └── test_grounding.py    # Layer 12: asked words of a short fact question (Redis for some)
 ```
 
 **Layer 3**：ツールのハンドラは `tools.py` にあり（常駐サーバーの中で `/tools/<name>` のハンドラとして呼ばれる）、テストはその文を確かめる。
 
 **残すテスト `tests/test_cross_session.py` が使う内部の形**：このファイルはこの指示書からは作らないが、次の名前を呼ぶので、生成するコードと `conftest.py` はそれらを備えなければならない。`conftest.py`：`cfg` と並べて、フィクスチャ `rconn`（フラッシュ済みのテスト用 Redis の接続。決定的な偽の埋め込みを適用済み）。`Database(cfg, default_session=<str>)`：セッションを渡さなかったときの `save_memory` と `search` のセッション。`Database.ensure_connected()` は成功すると `"ok"` を返す。`Database.client` は redis-py のクライアント（`close()` できる）。`Database.search(query)` は `(普通の行, 弱い行, メッセージ)` の 3 つ組を返し、行は `content`・`score`・`session_id` を持つ dict で、親ドキュメントのヒットは `_doc` が真。`tools.ToolRunner(cfg, db).call(name, args, nudge=False)` は、その `Database` でツールのハンドラを動かし、文を返す。
 
-### Layer 1: `tests/test_database.py`（34 テスト）
+### Layer 1: `tests/test_database.py`
 
 | テストクラス | テスト内容 | カバレッジ |
 |---|---|---|
@@ -2347,7 +2368,7 @@ n3mcmcp-lite/
 | `TestSerialization` | ベクトルのバイナリ往復、f32 LE パック | シリアライズ |
 | `TestSha1` | SHA1 ヘキサ、空文字、非 ASCII UTF-8、長文 | ダイジェスト |
 
-### Layer 2: `tests/test_processor.py`（52 テスト）
+### Layer 2: `tests/test_processor.py`
 
 | テストクラス | テスト内容 | カバレッジ |
 |---|---|---|
@@ -2359,12 +2380,13 @@ n3mcmcp-lite/
 | `TestBLocal` | `b_local` は保存した importance を 0.5〜2.0 に収めたもの。読めない importance と NaN は 1.0 | ランキング式（§3.6） |
 | `TestRemovedCounterSettings` | `config.json` の `access_count_enabled`、`access_count_weight`、`access_count_max_boost`、`ttl_refresh_top_k`（型や範囲が誤っていても）は `config_type` の通知を出さず、既定値にもなく、ファイルも書き換えない | 設定（§6） |
 | `TestLexicalRerank` | 語彙被覆、フレーズブースト、短文優先、ゼロ被覆は非劣化 | 軽量リランカー |
+| `TestBigramSpeedup` | `cjk_bigram_expand` の出力が、1 文字ごとに `_is_cjk` で調べる参照の実装と同じ（日本語、英語、韓国語、タイ語・ラオ語・ミャンマー語・クメール語、記号、絵文字、空文字、拡張 B、互換漢字、交互に並ぶ文字列、`_CJK_RANGES` の各範囲の両端とその 1 つ外側）。`lexical_bonus_from` に分けたあとの値を渡した結果が `lexical_bonus` と同じ | 語彙リランクの速さ |
 | `TestPurification` | 複数行コードブロック→`[code omitted]`、インラインコード保持、複数ブロック | 整形 |
 | `TestChunkText` | 閾値以下→単一、長文→分割＋オーバーラップ、境界一致。20 文字より短い末尾は直前のチャンクにつなぐ（本文のどの文字もチャンクに入る） | 親-チャンク |
 | `TestEmbedding` | `passage:`/`query:` プレフィクス、ベクトル次元、同一テキスト類似度 | 埋め込み |
 | `TestEncodingSafety` | 孤立サロゲート除去（`str` / `list` / `dict` / `None`）、全サロゲート入力は空文字列に縮退、除去後の `.encode("utf-8")` が成功 | エンコーディング安全策（§3.13） |
 
-### Layer 3: `tests/test_server.py`（19 テスト）
+### Layer 3: `tests/test_server.py`
 
 | テストクラス | テスト内容 | カバレッジ |
 |---|---|---|
@@ -2407,7 +2429,8 @@ n3mcmcp-lite/
 | `TestNoTtlRefresh`（*Redis*） | 検索ヒットは、`mem:` / `doc:` / `mem:sha:` / `docsha:` のどのキーの TTL も変えない：単独のレコード、親ドキュメント、そのチャンク、それらのガードは、保存の TTL のままである |
 | `TestOrBm25`（*Redis*） | `quick fox elephant` と `what did the quick fox do` が `quick fox` を含む記録にヒットする。`記憶装置 大阪` が 記憶装置 を含む記録にヒットする。リランクの coverage が `note,` を `note` として数える |
 | `TestTimeBoundsStrict` | `since="yesterday"` / `"2026/11/13"` が `Error:` の文を返す。`since > until` はエラー。日付だけの値はローカルの 0 時（UTC 以外の固定タイムゾーン） |
-| `TestRepairReembed`（*Redis*） | `embedding` なしで保存したエントリに `repair_memory` がベクトルを付ける（1 回の呼び出しで最大 200 件、TTL は変えない、`reembedded` / `remaining` を報告） |
+| `TestLexicalOncePerSearch`（*Redis*） | 400 字を超える記録 3 件と短い記録 3 件で 1 回検索すると、`prepare_query` に質問が渡されるのは 2 回（BM25 の質問と語彙リランクの語）で、ほかの本文はどれも 1 回だけ渡される（ベクトルなしで数える）。`min_score` と相対カットを 0 にしたとき、親ドキュメントの行と短い行の `filter_score` と `score` は、§3.6 の式に `lexical_bonus(query, content, …)` を直接呼んだ値を足したものと同じ |
+| `TestRepairReembed`（*Redis*） | `embedding` なしで保存したエントリに `repair_memory` がベクトルを付ける（1 回の呼び出しで最大 200 件、TTL は変えない、`reembedded` / `remaining` を報告）。6 件を `embed=False` で保存して修復しても、`vault passphrase` の BM25 の点は修復の前と同じで、検索の 1 行目に出る（索引を作り直す）。再埋め込みが 0 件なら作り直さない |
 | `TestDeleteOwner`（*Redis*） | 別のオーナーの ID への `delete_memory` は `not_found` を返し、何も削除しない。親のチャンクは `chunk_ids` から削除される |
 | `TestGuardNx`（*Redis*） | 同じ内容を同時に 2 回保存してもレコードは 1 つ。ガードを取ったあとの書き込みが失敗するとガードを解放する |
 | `TestAccessCountNoGhost`（*Redis*） | 検索の途中で失効したか削除されたレコードは作り直されない：キーが 1 つも残らない（TTL のないハッシュも、`mem:sha:` / `docsha:` ガードも残らない） |
@@ -2444,7 +2467,8 @@ n3mcmcp-lite/
 | `TestDirectSave`（*Redis*） | サーバーがない（ポートにほかのフォルダのサーバーがいる、サーバーがまだ起動中、も同じ）とき、フックは直接保存する：同じレコードと前置き、`embedding` フィールドなし、TTL あり。`sentence_transformers` は import されない（`sys.modules` で確かめる）。後の `/repair` がベクトルを足す。何もキューに入れない |
 | `TestRedisDown` | Redis に届かない（サーバーあり → `/buffer` が 503、サーバーなし → 直接保存が失敗）とき、フックは exit 0 で終わり、`audit.log` が文を持ち、通知 `redis_unreachable` は `docker start redis-stack` の案内を含み、次の検索の出力に出る。次に保存が成功した後で消える |
 | `TestTtlFromAudit`（*Redis*） | `remaining_ttl`：`written_at` なし → `ttl_seconds`、100 秒前 → 100 秒短い、未来・真偽値・文字列・NaN・無限大 → `ttl_seconds`。入口が `N3MC_AUDIT_TS` に監査の行の `ts` を入れる。UTC との差のない時刻は使わない。1 時間前の `written_at` の短文と長文では、レコード・ガード・親・チャンクの TTL が 1 時間短い。8 日前なら `expired` で何も書かない。MCP の保存は 7 日のまま。`--hook-submit` と `--save-claude-turn` は、サーバーを通しても直接保存でも `N3MC_AUDIT_TS` の時刻で数える。transcript から拾った応答は、同じセッションの Stop の行の時刻（5 時間前）で数え、ほかのセッションの行は使わない |
-| `TestPrevReplyTime`（*Redis*） | 8 日前の応答を transcript から拾ったとき、その Stop の行が `audit.log` の最後の 2 MB の中にあっても、範囲の外でも、`audit.log.1` に移っていても保存されず、今の質問は 7 日で保存される。同じ文の 8 日前の Stop の行があっても、5 時間前の応答はその 5 時間だけ短い TTL になる。自分の Stop の行があればその時刻を使う。transcript の時刻も Stop の行もない応答は保存せず、`previous_reply_time_unknown` を書く。`_last_assistant_entry` は `(文, 時刻)` を返す。`_stop_audit_epoch` は `not_before` があれば、それ以後でいちばん早い行を取る |
+| `TestPrevReplyTime`（*Redis*） | 8 日前の応答を transcript から拾ったとき、その Stop の行が `audit.log` の最後の 2 MB の中にあっても、範囲の外でも、`audit.log.1` に移っていても保存されず、今の質問は 7 日で保存される。同じ文の 8 日前の Stop の行があっても、5 時間前の応答はその 5 時間だけ短い TTL になる。自分の Stop の行があればその時刻を使う。transcript の時刻も Stop の行もない応答は保存せず、`previous_reply_time_unknown` を書く。`_last_assistant_entry` は `(文, 時刻)` を返す。`_stop_audit_epoch` は、`t` があればそのセッションで `t − 5` 以後の最初の Stop の行だけを見て、文が応答と完全に一致し、`t + 60` 以前のときだけ使う。`t` がなければ、いちばん新しい行だけを見る |
+| `TestStaleReplyNotRevived`（*Redis*。サーバー経由と直接保存の両方） | transcript から拾った 8 日前の応答 `OK` は、同じセッションの今日の Stop の行が `OK, next topic` でも、ちょうど `OK` でも、改行付きの ` OK ` でも、行がなくても保存されない。長い応答(親とチャンク)も同じ。その応答のレコード・ガード・親・チャンクは書かれず、今の質問は保存される。1 時間前の応答は 1 時間だけ短い TTL で拾い直され、2 度送られた Stop は 1 件になる |
 | `TestFixedDeadline`（*Redis*） | `ttl_seconds` 3、`written_at` が 2 秒前で、埋め込みに 1.6 秒かかる短文と長文：`expired` で、ガード・親・チャンクのどれも書かない。100 秒前の `written_at` で埋め込みに 1.2 秒かかっても、ガード・レコード・親・チャンクの `PEXPIRETIME` はすべて `written_at + ttl_seconds` で、検索のあとも変わらない。`written_at` のない保存は書いた時から 7 日。`duplicate` と `expired` を分ける。`expire_at_ms` の値 |
 | `TestHookSearchOutput` | フックは `# Recalled Memory Context`、`Source: N3MC Lite (7-day working memory)`（空の塊とどの代わりの出力にも）、`Search query: …` と Lite の行（`### [<id>] turn=… score=… saved=…`）を出力する。空なら `_No memories found._`。サーバーがなければ `_(memory search unavailable: <reason>)_`。表示の時期が来た通知は見出しのすぐ後 |
 | `TestHookSearchException` | `notices.json` の `last_shown` が文字列や壊れた値のとき、通知は出され、`last_shown` に今の時刻が書かれる。検索、描画、代わりの出力が例外を出しても（差し替え）、`--hook-submit` は `_(memory search unavailable: <例外の型>)_` を出力し、`[user]` を新しい `turn_id` で保存する |
@@ -2475,7 +2499,7 @@ n3mcmcp-lite/
 | `TestServerCwd` | `_start_server` の `Popen` の `cwd` はデータフォルダである。このパッケージの親フォルダを今のフォルダにして動かしたときは、そのフォルダである |
 | `TestStaleServerUnstoppable` | 自分の古いサーバーが止まらないとき（差し替え）、`/health` をもう一度見て、`ok` ならそれを使い、答えがなければ起動し、まだ古いサーバーが答えるなら使わない（`ensure_server` は使えるサーバーなしで戻り、フックは直接保存し、検索は `an old N3MC Lite memory server could not be stopped` を出す） |
 | `TestNoProxy` | `HTTP_PROXY` がほかのローカルのサーバーを指していても、`_get` は N3MC Lite のサーバーに届き、プロキシには何も届かない |
-| `TestCommands` | `--search` → `max_chars` なしの `/search`。`--search --since/--until` はそのまま渡す。読めない `--since` は `Error:` の文を stderr に出し、exit 2 で終わる。`--buffer` → `/tools/save_memory?nudge=0`。`--list` → `list_memories`。`--recall-thread` → `--before` / `--after` 付きの `recall_thread`。`--delete` → `delete_memory`。`--delete-session` → `delete_memories_by_session`。`--repair` → `repair_memory`。どれも応答の文をそのまま出力する。`--since yesterday`、`--until 9999-12-31`、`--since 2026-13-01` は、§4.3.1 の `Error:` の 1 行をちょうど stderr に出して exit 2 で終わる（Windows では `--since 1969-12-31` も。そこでは変換できないため。ほかの OS ではこのテストを飛ばす）。`search_memory` / `/search` は §4.3.1 の `Error:` の文を返す（`/search` は 400） |
+| `TestCommands` | `--search` → `max_chars` なしの `/search`。`--search --since/--until` はそのまま渡す。読めない `--since` は `Error:` の文を stderr に出し、exit 2 で終わる。`--buffer` → `/tools/save_memory?nudge=0`。`--list` → `list_memories`。`--recall-thread` → `--before` / `--after` 付きの `recall_thread`。`--delete` → `delete_memory`。`--delete-session` → `delete_memories_by_session`。`--repair` → `repair_memory`。どれも応答の文をそのまま出力する。`--since yesterday`、`--since 2026-13-01` は、§4.3.1 の `Error:` の 1 行をちょうど stderr に出して exit 2 で終わる（Windows では `--until 9999-12-31` と `--since 1969-12-31` も。そこでは変換できないため。ほかの OS ではこの 2 つのテストを飛ばす）。`search_memory` / `/search` は §4.3.1 の `Error:` の文を返す（`/search` は 400） |
 | `TestServerPidAndIdentity` | `_write_own_pid` は、別の番号の入った PID ファイルを上書きし、ないファイルは作る。`run_server` はそれを 2 回呼び、2 回目は待ち受けの前。PID ファイルのサーバーが別のポートで待ち受け、その `/health` がこのフォルダを返すとき、`_handle_other_port` はそのポートに `/shutdown` を送る。`redis_url_mismatch` を出したあと、`redis` の一致する自分のサーバーが答えると消える。`run_server` は Redis への接続とモデルの読み込みより前に `code_version` を計算し、その値を `create_app(..., code_version=...)` に渡す |
 | `TestForeignPort` | ポートにほかのフォルダのサーバーがいるとき：検索は `port_conflict` の代わりの出力を出し、`--list` / `--delete` はバックエンドエラーを出し、フックの保存は直接入る |
 | `TestStop` | `--stop` はルールファイルを書き（§12）、30 日より古い `turn_id_*.txt` を消し、50 MB を超えた `audit.log` をローテーションし（閾値は差し替える）、何も出力せず、サーバーは止めない。フックの `cwd`（なければ作業フォルダ）がホームフォルダのとき、`--stop` は `.claude/rules/` に何も作らない（§12.4 の手順 1）。**プロジェクトのフォルダ**: `CLAUDE_PROJECT_DIR` が別の一時フォルダを指すときは、規則ファイルをそこに作り、フックの `cwd` には何も作らない。変数がないときはフックの `cwd` に作る。変数がホームを指すときは何も作らない |
@@ -2486,7 +2510,7 @@ n3mcmcp-lite/
 
 | テストクラス | テスト内容 |
 |---|---|
-| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.2.2` と `mcp>=1.0.0,<2.0.0` を宣言する |
+| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.3.0` と `mcp>=1.0.0,<2.0.0` を宣言する |
 | `TestThinTools` | `tools/list` は、サーバーなしで §5 (3) の 7 つの定義をそのまま返す。指示は §5 (1) の文そのまま。ハンドラは `validate_input=False` で登録する（拒まれたらなしで） |
 | `TestForwarding` | 各ツールは引数を付けて `POST /tools/<name>?nudge=1` として送り、応答の文をそのまま（バイト単位で同じに）返す。`session_id` は `search_memory` / `save_memory` で、ないときだけ埋める（引数 → `N3MC_SESSION_ID` → プロセスの UUID。どの呼び出しでも同じ）。`agent_name` を埋める（引数 → `N3MC_AGENT_NAME` → `clientInfo.name` → 空。空白の引数でほかに値がなければ空にし、空白のまま保存しない）。ハンドラの中の例外は、ちょうど `Error: <メッセージ>` + `_NUDGE_GENERIC` になる。どの結果も `isError` を設定しない。`importance: "nan"` はサーバーに届き、Lite の JSON を受け取る（SDK の検証エラーではない） |
 | `TestThinNoServer` | サーバーがない / まだ起動中 / 起動に失敗した / ほかのフォルダのサーバー：`save_memory` は直接保存する（`embedding` フィールドなし、§4.6 の `warning` と `detail`）。ほかのツールは §4.6 の文を返す。Redis も止まっている → バックエンドエラーの JSON。`delete_memory` / `delete_memories_by_session` と `--delete` / `--delete-session`：未送信 → "Nothing was deleted"、完了 → 通常の応答、削除後に応答が失われた（タイムアウトを差し込む）→ `"status": "unknown"` |
@@ -2529,6 +2553,17 @@ n3mcmcp-lite/
 | `TestCollapse` | 同じ content の行は、いちばん上の位置に 1 行だけ残る。順位の値（`score`、`filter_score`、`_version_group`）は上の位置の行のもの、それ以外の値（`id`、`session_id`、`agent_name`、`turn_id`）は新しい記録のもの。上の行にない順位の値は引き継がない |
 | `TestSearch`（*Redis*） | `Database.search` を通して：同じ content の 2 つの記録（2 つの往復で保存）は、新しいほうの 1 行になる |
 | `TestEvidenceExcerpt`（*Redis*） | 28 チャンクの親の先頭・中央・末尾に答えを置くと、MCP の `search_memory` の文（`context_max_chars` 9,500）もフックの塊も、上限の中で答えと `Excerpt of this` の行を含む。チャンクの役割の接頭辞は出さず、保存した親の本文は変わらない。全文が収まるときは全文を出す。親の行は、ヒットしたチャンクを `_hit_texts` に持つ。親 2 つと弱い候補 1 つのとき、どれも答えがあり、最初のヒットしたチャンクが先に来る。短い行は変えない |
+
+### Layer 12: `tests/test_grounding.py`
+
+`TestSearch` だけがテスト用の Redis を使う。`TestSearch` は `min_score` と `relative_min_score_ratio` を `0.0` にして、手順 5b だけが行を分けるようにする。
+
+| テストクラス | テスト内容 |
+|---|---|
+| `TestAskedTerms` | 手順 5b の例の質問の語と、「ミレイは何歳？」→ `ミレイ`・`歳`、「請求書の承認は誰がしている？」→ `請求書`・`承認`、「Which GPU vendor do we use for inference?」→ `GPU`・`vendor`。「実家の犬の好きなおやつは？」→ `実家`・`犬`・`好`・`おやつ`、「Who approved the marketing budget?」→ `approved`・`marketing`・`budget`、「Where are the database backups stored?」と「How long are database backups retained?」→ `database`・`backups`、「How long does the CI pipeline take?」→ `CI`・`pipeline`、「When will we upgrade numpy to 2.0?」→ `numpy`・`2.0`、「When is the mobile app launching?」→ `mobile`・`app`・`launching`。`asked_kind`：いくつ・いくら・how many は数量、いつまで・how long は期間、頻度・how often は頻度、いつ・何時・when は時、名前・where は種類なし。空、依頼、名詞だけの句、「今日の昼ごはんは何だった？」（主題の印の前がひらがな）、`Why …`、2 つの文、改行、15 語以上の英語の質問は空。`is_grounded`：「猫の名前はモカ」は `猫`・`名前` を含み `誕生日` を含まない、`node` と `NODES`、`ip` は `ship` に当たらない、`ssid` は `SSID` に当たる。英語の質問と日本語の記録、CJK の語と CJK のない記録は確かめない。`N3MC Pro のライセンスは？` の `Pro` は日本語の記録で確かめる。`grounding_check_enabled` の既定は `true` |
+| `TestSearch`（*Redis*） | 「猫の名前はモカ。三毛猫で、朝5時に起こしに来る。」を保存すると、「猫の名前は？」では普通の行、「猫の誕生日はいつ？」では普通の行がなく、その行が `_weak` の付いた弱い候補の 1 番目になる。`grounding_check_enabled: false` では普通の行のまま。`cos_sim` が `vector_min_cos` + 余裕以上なら普通の行のまま。依頼（「猫の誕生日のお祝いの準備をお願いします」）では普通の行のまま。2 つの記録がどちらも回されても、弱い候補に同じ行は 2 回出ない |
+| `TestAnsweredOrOnlyNear` | 1 つの記録に対する対で、前は（別の語でも）答えている質問、後ろは近いだけの質問：「実家の犬はコロという柴犬で、今年で九歳になる。」と「実家の犬の名前は？」／「実家の犬の好きなおやつは？」、「実家の犬は何歳？」／「実家の犬の名前の由来は？」。「「ミカン」の箱は玄関の左の棚にしまった。」と「ミカンの箱はどこ？」／「ミカンの箱はいくつある？」。「Nightly backups of the Postgres database are copied to an S3 bucket in us-east-1.」と「Where are the database backups stored?」／「How long are database backups retained?」。「The CI pipeline runs on GitHub Actions and takes about 12 minutes per run.」と「How long does the CI pipeline take?」／「Who maintains the CI pipeline?」。「仕事用のノートパソコンは ThinkPad X1 Carbon で、メモリは 32GB。」と「仕事用のパソコンのメモリは？」／「仕事用のパソコンはいつ買った？」。「The mobile app launch was moved to March 3 because the payment review was delayed.」と「When is the mobile app launching?」／「Who approved the mobile app launch?」。名付けの言い方は `名前` と `name` に答える。問われた種類の値（数、期間、日時）が要る |
+| `TestRefill`（*Redis*） | limit 1 で、話題だけが同じ行が答えのある行より上にあるとき、答えのある行が普通の行になり、話題だけの行が弱い候補の 1 番目になる。limit より下で外した行は 2 回出ない |
 
 ### 安全なインポートパス: `test_safe_path.py`（モデル不要）
 
@@ -2642,7 +2677,7 @@ pytest tests/ -v -k "not TestEmbedding"
     6. MCP の入口を閉じる：サーバーは（動いていれば）まだ動いている（`/health`）。その後 `/shutdown` で止め、一時フォルダを消す。Windows では、このテストが使う Python の `mcp` の stdio クライアントが、閉じるときにジョブで子孫のプロセスを終わらせ、サーバーも終わることがある（§3.15）。手順 5 でポートをふさいだため、サーバーの起動は失敗し、データフォルダに起動失敗の目印 `server_start_failed` が残っている。この目印がある 5 分間は、サーバーを起動し直さない（§3.15）。そこで、確かめる前に目印を消す。終わっていたら、次の CLI の呼び出しでサーバーが起動し直すことを確かめる。動いていたら、上のとおり `/shutdown` で止める。どちらでも合格である。
     このテストのために、MCP の入口を Claude Code や本物のデスクトップアプリの設定に登録しては**ならない**。
 
-11. **コンテキストの大きさの上限（N3MC-Pro §6 テスト 19 と同様）**：`config.json` に `context_max_chars: 4000` と自分の `server_port` を書いた一時的なデータフォルダで、**テスト用**の Redis に対し、同じ話題についての 300〜400 文字のレコード 30 件（同じ文の単語をいくつかずつ変えたもの）を `--buffer` で保存する。その話題について尋ねる `prompt` を持つ `UserPromptSubmit` の JSON で `--hook-submit` を実行し、同じ質問で手の `--search` を実行し、それで MCP の `search_memory` を実行する。`--hook-submit` の stdout と `search_memory` の文は、それぞれ `context_size` の数え方（§3.17）で最大 4,000 であり、手の検索より行が少なく、`lower-ranked match(es) omitted to keep this block within the context limit` を含む。手の `--search` はすべての行を出力し、そのような行はない。次に、同じ話題の 20,000 文字の親ドキュメントを 1 つ保存し、フックの検索を繰り返す：出力はやはり収まり、その文書が最初の 3 つのヒットに入っていれば `_(cut here to keep this block within the context limit.)_` で終わる。
+11. **コンテキストの大きさの上限（N3MC-Pro §6 テスト 19 と同様）**：`config.json` に `context_max_chars: 4000` と自分の `server_port` を書いた一時的なデータフォルダで、**テスト用**の Redis に対し、同じ話題についての 300〜400 文字のレコード 30 件（同じ文の単語をいくつかずつ変えたもの）を `--buffer` で保存する。その話題について尋ねる `prompt` を持つ `UserPromptSubmit` の JSON で `--hook-submit` を実行し、同じ質問で手の `--search` を実行し、それで MCP の `search_memory` を実行する。`--hook-submit` の stdout と `search_memory` の文は、それぞれ `context_size` の数え方（§3.17）で最大 4,000 であり、手の検索より行が少なく、`lower-ranked match(es) omitted to keep this block within the context limit` を含む。手の `--search` はすべての行を出力し、そのような行はない。次に、同じ話題の 20,000 文字の親ドキュメントを 1 つ保存し、フックの検索を繰り返す：出力はやはり収まる。その文書が出力に入るときは、全文の代わりに抜粋（`_(Excerpt of this …)_`、§3.17 の手順 2）で出る。抜粋にしても収まらないときだけ、`_(cut here to keep this block within the context limit.)_` で終わる。
 
 > 項目 1〜9 は、利用者の Redis を使う本物のインストールで行う（項目 1〜6 は Claude Code の MCP のツールで）。ただし項目 1 の Redis が止まったときの確かめと、項目 8 の失敗する保存の確認は、テスト用の Redis で行う。
 >
@@ -2766,7 +2801,7 @@ Free の決まりのまま。`transcript_path` はセッションの JSONL の t
 
 ### 12.6 フックからの保存
 
-0. **TTL を数え始める時刻**（`written_at`、UNIX 秒）：メッセージと、Stop の `last_assistant_message` は、`N3MC_AUDIT_TS`（§12.2）の時刻。§12.5 で transcript から拾った直前の応答は、その応答の transcript の行の `timestamp`（`t`）を使って次のとおり決める。`audit.log` の最後の 2 MB の行のうち、`hook` が `Stop`、`payload.session_id` が同じで、`payload.last_assistant_message` がその文を含むものを候補とする。`t` があれば、`ts` が `t − 5` 秒以後の候補のうちいちばん早いものの `ts`、そうした候補がなければ `t`。`t` がない（または UTC との差を持たない）ときは、いちばん新しい候補の `ts`。どれもなければ、その応答は保存せず、`audit.log` に `{"hook": "UserPromptSubmit", "stage": "skipped", "reason": "previous_reply_time_unknown"}` を書く。`N3MC_AUDIT_TS` がない、または UTC との差を持たない時刻のときは、メッセージと Stop の応答に `written_at` を送らない。`save_memory` は、`ttl_seconds − floor(今 − written_at)` が 0 以下なら保存せず、`{"status": "expired", "saved": false}` を返す。そうでなければ、ガード・レコード・親・チャンクをすべて、終わりの時刻 `written_at + ttl_seconds` に失効するように書く（§3.8 (A) の手順 4。埋め込みにかかった時間で延びない）。`written_at` がない（MCP と CLI の保存）、数でない、有限でない、または未来の時刻なら、書いた時から `ttl_seconds`。理由: 利用者に約束する「保存から 7 日」の保存は、文が N3MC に届いて `audit.log` に書かれた時である。Stop フックが保存し損ねた応答を、次のメッセージのときに何時間も後で拾い直しても、その応答はそこから 7 日を超えて残らない。応答の時刻がわからないときに、今の時刻から 7 日を付けてはならない。古いセッションを再開したとき（Stop の行がローテーションや 2 MB の範囲の外に出たあと）、期限を過ぎた応答がもう 7 日残ってしまう。同じ文の別のターンの Stop の行を取らないよう、`t` より前の候補は使わない。
+0. **TTL を数え始める時刻**（`written_at`、UNIX 秒）：メッセージと、Stop の `last_assistant_message` は、`N3MC_AUDIT_TS`（§12.2）の時刻。§12.5 で transcript から拾った直前の応答は、その応答の transcript の行の `timestamp`（`t`）を使って次のとおり決める。その応答に当たりうる Stop の行は 1 つだけである。`audit.log` の最後の 2 MB の行のうち、`hook` が `Stop`、`payload.session_id` が同じで、`ts` が UTC との差を持つものの中で、`t` があれば `ts` が `t − 5` 秒以後でいちばん早い行、`t` がない（または UTC との差を持たない）ときはいちばん新しい行である。その行の `ts` を使うのは、`payload.last_assistant_message`(対のないサロゲートを置き換え、前後の空白を除いたもの)が応答の文と完全に一致し、かつ `t` があるときは `ts` が `t + 60` 秒以前のときだけである。そうでなければ、`t` があれば `written_at` は `t`、`t` がなければその応答は保存せず、`audit.log` に `{"hook": "UserPromptSubmit", "stage": "skipped", "reason": "previous_reply_time_unknown"}` を書く。`N3MC_AUDIT_TS` がない、または UTC との差を持たない時刻のときは、メッセージと Stop の応答に `written_at` を送らない。`save_memory` は、`ttl_seconds − floor(今 − written_at)` が 0 以下なら保存せず、`{"status": "expired", "saved": false}` を返す。そうでなければ、ガード・レコード・親・チャンクをすべて、終わりの時刻 `written_at + ttl_seconds` に失効するように書く（§3.8 (A) の手順 4。埋め込みにかかった時間で延びない）。`written_at` がない（MCP と CLI の保存）、数でない、有限でない、または未来の時刻なら、書いた時から `ttl_seconds`。理由: 利用者に約束する「保存から 7 日」の保存は、文が N3MC に届いて `audit.log` に書かれた時である。Stop フックが保存し損ねた応答を、次のメッセージのときに何時間も後で拾い直しても、その応答はそこから 7 日を超えて残らない。応答の時刻がわからないときに、今の時刻から 7 日を付けてはならない。古いセッションを再開したとき（Stop の行がローテーションや 2 MB の範囲の外に出たあと）、期限を過ぎた応答がもう 7 日残ってしまう。1 行だけを見て完全一致を求める理由: 拾い直す応答は今の発言の直前のものであり、その応答の Stop の行があれば数秒のうちに書かれるので、`t` のあとで最初の Stop の行(`t` がなければいちばん新しい行)になる。文の一部の一致や、もっと後の行を認めると、同じセッションで繰り返された `OK` のような短い応答や、それを含む長い応答の、別のターンの Stop の行によって、期限を過ぎた応答にもう 7 日が付く。この決まりでは、時刻が `t` より遅れるのは 60 秒までで、`t` がないときは応答自身の Stop の行より遅れない。
 1. **サーバーを通す**：`content`、`role`、`agent_name = "claude-code"`、`session_id`、`turn_id`、`written_at`（あれば）を付けて `POST /buffer`（§4.5）。`saved`、`duplicate`、`skipped_code`、`expired` はそれで終わりである。`error` の応答は stderr の 1 行（たとえば `empty content`）。
 2. **Redis に届かない**（`/buffer` が 503 と答える）：直接保存は試さない。`redis_unreachable` を出す：`N3MC Lite could not reach Redis, so a message was kept only in <audit.log path>. ` + `backend_hint(redis_url)`（§3.9 項目 4）。
 3. **サーバーがない、またはほかの失敗**（`ensure_server` の後に使えるサーバーがない、接続エラー、タイムアウト、ほかの HTTP のステータス）：§3.16 の**直接保存**（`embed=False`）。`role`、`agent_name`、`session_id`、`turn_id`、`written_at` は同じ。Redis に届かないので失敗したとき（`redis.ConnectionError` / `redis.TimeoutError`、または §3.9 の接続の確認が失敗する）は、手順 2 と同じく `redis_unreachable` を出す。ほかの例外：`save_failed`（`A record could not be saved (<ErrorType>: <message>). Current memories may be lost.`）を出す。

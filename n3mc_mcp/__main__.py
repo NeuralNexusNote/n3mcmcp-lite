@@ -1,4 +1,4 @@
-"""Entry point: python -m n3mc_mcp (= the MCP thin client, run())."""
+"""`python -m n3mc_mcp`: the MCP thin client."""
 import os as _os
 import sys as _sys
 
@@ -15,7 +15,7 @@ if __name__ == "__main__":
     except Exception:  # noqa: BLE001
         pass
 
-from n3mc_mcp.server import run  # noqa: E402,F401
+from n3mc_mcp.server import run
 
 if __name__ == "__main__":
     run()

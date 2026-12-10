@@ -1,75 +1,67 @@
-"""The Redis layer: connection, ephemeral settings, index, save (guard + records in one Lua script),
-hybrid search and result shaping, list, recall, delete, repair (spec §3.3–§3.14, §3.16)."""
-import hashlib
+"""Redis layer: connection, index, save, search, delete (spec §3, §4.3)."""
+import array
 import math
-import os
+import re
 import socket
-import struct
 import sys
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlsplit, urlunsplit
 
 import redis
-from redis.commands.search.query import Query
+from redis.backoff import NoBackoff
+from redis.retry import Retry
+from uuid_utils import uuid7
 
-from . import processor
-from .config import backend_hint, hostport, no_search_hint
-from .processor import (
-    CODE_OMITTED, chunk_text, has_visible_text, normalize_text, purify, sanitize_surrogates,
-)
+from . import config, processor
 
+INDEX = "n3mc_idx"
 MEM_PREFIX = "mem:"
 SHA_PREFIX = "mem:sha:"
 DOC_PREFIX = "doc:"
 DOCSHA_PREFIX = "docsha:"
-INDEX_NAME = "n3mc_idx"
+DOC_HIT_CHUNKS = 3
+PAGE_SIZE = 200
+REPAIR_BATCH = 200
+REINDEX_WAIT_SECONDS = 5
 
-ROLE_PREFIXES = ("[user", "[claude")
+CONNECTION_ERRORS = (redis.ConnectionError, redis.TimeoutError)
 
-_SAVE_WITH_GUARD = """
+SAVE_WITH_GUARD = """
 local mode = ARGV[2]
-local v = ARGV[3]
+local when = ARGV[3]
 if mode == 'at' then
   local t = redis.call('TIME')
   local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-  if now >= tonumber(v) then return -1 end
+  if now >= tonumber(when) then return -1 end
 end
 local ok
 if mode == 'at' then
-  ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PXAT', v)
+  ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PXAT', when)
 else
-  ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', v)
+  ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', when)
 end
 if not ok then return 0 end
-local idx = 4
-for i = 2, #KEYS do
-  local n = tonumber(ARGV[idx]); idx = idx + 1
-  local args = {}
-  for j = 1, n do
-    args[#args + 1] = ARGV[idx]; args[#args + 1] = ARGV[idx + 1]; idx = idx + 2
-  end
-  redis.call('HSET', KEYS[i], unpack(args))
+local i = 4
+for k = 2, #KEYS do
+  local n = tonumber(ARGV[i])
+  i = i + 1
+  -- One HSET per record: RediSearch indexes the hash again after every HSET, and the
+  -- stale entries it leaves behind drive the BM25 scores to 0.
+  redis.call('HSET', KEYS[k], unpack(ARGV, i, i + 2 * n - 1))
+  i = i + 2 * n
   if mode == 'at' then
-    redis.call('PEXPIREAT', KEYS[i], v)
+    redis.call('PEXPIREAT', KEYS[k], when)
   else
-    redis.call('EXPIRE', KEYS[i], v)
+    redis.call('EXPIRE', KEYS[k], when)
   end
 end
 return 1
 """
 
-_RELEASE_GUARD = """
-if redis.call('GET', KEYS[1]) == ARGV[1] and redis.call('EXISTS', KEYS[2]) == 0 then
-  redis.call('DEL', KEYS[1])
-  return 1
-end
-return 0
-"""
-
-_HSET_IF_EXISTS = """
+HSET_IF_EXISTS = """
 if redis.call('EXISTS', KEYS[1]) == 1 then
   redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
   return 1
@@ -77,7 +69,14 @@ end
 return 0
 """
 
-_DEL_WITH_GUARD = """
+DEL_GUARD_IF_OWNED = """
+for i = 1, #KEYS do
+  if redis.call('GET', KEYS[i]) == ARGV[1] then redis.call('DEL', KEYS[i]) end
+end
+return 1
+"""
+
+DEL_RECORD_AND_GUARDS = """
 local n = redis.call('DEL', KEYS[1])
 for i = 2, #KEYS do
   if redis.call('GET', KEYS[i]) == ARGV[1] then redis.call('DEL', KEYS[i]) end
@@ -85,1156 +84,1016 @@ end
 return n
 """
 
-_DEL_GUARD_IF_OWNED = """
-local n = 0
-for i = 1, #KEYS do
-  if redis.call('GET', KEYS[i]) == ARGV[1] then n = n + redis.call('DEL', KEYS[i]) end
+# KEYS[1] = guard, KEYS[2] = first record. A save that failed half way.
+RELEASE_FAILED_GUARD = """
+if redis.call('GET', KEYS[1]) == ARGV[1] and redis.call('EXISTS', KEYS[2]) == 0 then
+  redis.call('DEL', KEYS[1])
 end
-return n
+return 1
 """
 
-# The chunks of one parent document shown as its excerpt (§3.17): its best-scored hit chunks.
-DOC_HIT_CHUNKS = 3
-
-_RETURN_FIELDS = ["content", "timestamp", "timestamp_epoch", "owner_id", "local_id", "agent_name",
-                  "session_id", "turn_id", "importance", "parent_id"]
-
-
-# ── Small helpers ────────────────────────────────────────────────────────────
-
-def sha1_hex(text: str) -> str:
-    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+RETURN_FIELDS = (
+    "id", "content", "owner_id", "session_id", "agent_name", "turn_id", "parent_id",
+    "importance", "timestamp", "timestamp_epoch",
+)
+_RANKING_KEYS = ("score", "filter_score", "cos_sim", "keyword_relevance", "_version_group")
 
 
-def guard_hash(text: str) -> str:
-    return sha1_hex(normalize_text(text))
+def _s(value) -> str:
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else ("" if value is None else str(value))
 
 
-def pack_vector(vec) -> bytes:
-    return struct.pack(f"<{len(vec)}f", *vec)
-
-
-def unpack_vector(data):
-    if not data:
-        return None
-    n = len(data) // 4
-    return list(struct.unpack(f"<{n}f", data[:n * 4]))
-
-
-def _s(v):
-    if v is None:
-        return ""
-    if isinstance(v, bytes):
-        return v.decode("utf-8", errors="replace")
-    return str(v)
-
-
-def _f(v, default=0.0):
+def _float(value, default=0.0) -> float:
     try:
-        x = float(_s(v))
-        return x if math.isfinite(x) else default
-    except (TypeError, ValueError):
+        return float(_s(value))
+    except ValueError:
         return default
 
 
-def _doc_bare_id(doc_id) -> str:
-    s = _s(doc_id)
-    return s[len(MEM_PREFIX):] if s.startswith(MEM_PREFIX) else s
+def _bare(key) -> str:
+    key = _s(key)
+    return key[len(MEM_PREFIX):] if key.startswith(MEM_PREFIX) else key
 
 
-def _uuid7() -> str:
+def _pairs(flat) -> dict:
+    return {_s(flat[i]): flat[i + 1] for i in range(0, len(flat) - 1, 2)}
+
+
+def _valid_written_at(written_at, now: float):
+    if isinstance(written_at, bool) or not isinstance(written_at, (int, float)):
+        return None
+    if not math.isfinite(written_at) or written_at > now:
+        return None
+    return float(written_at)
+
+
+def remaining_ttl(written_at, ttl_seconds: int, now: float = None) -> int:
+    now = time.time() if now is None else now
+    start = _valid_written_at(written_at, now)
+    return ttl_seconds if start is None else ttl_seconds - math.floor(now - start)
+
+
+def expire_at_ms(written_at, ttl_seconds: int, now: float = None):
+    start = _valid_written_at(written_at, time.time() if now is None else now)
+    return None if start is None else math.floor(start * 1000) + ttl_seconds * 1000
+
+
+def _resolve_localhost(url: str) -> str:
+    """Windows tries ::1 first for 'localhost'; use 127.0.0.1 when it answers."""
     try:
-        import uuid_utils
-        return str(uuid_utils.uuid7())
-    except Exception:  # noqa: BLE001
-        return str(uuid.uuid4())
+        parts = urlsplit(url)
+        if parts.hostname != "localhost":
+            return url
+        port = parts.port or 6379
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            pass
+        userinfo, at, hostpart = parts.netloc.rpartition("@")
+        hostpart = re.sub(r"(?i)^localhost", "127.0.0.1", hostpart)
+        return urlunsplit(parts._replace(netloc=userinfo + at + hostpart))
+    except (OSError, ValueError):
+        return url
 
 
-def is_hook_record(content: str, turn_id: str) -> bool:
-    return bool(turn_id) and isinstance(content, str) and content.startswith(ROLE_PREFIXES)
+def create_client(url: str):
+    return redis.from_url(
+        _resolve_localhost(url),
+        decode_responses=False,
+        protocol=2,
+        socket_connect_timeout=2,
+        socket_timeout=5,
+        retry=Retry(NoBackoff(), 0),
+    )
 
 
-def single_guard_key(content: str, turn_id: str = "") -> str:
-    """The guard of a stored independent record (§3.5, §3.16)."""
-    if is_hook_record(content, turn_id):
-        return f"{SHA_PREFIX}{turn_id}:{guard_hash(content)}"
-    return f"{SHA_PREFIX}{guard_hash(content)}"
-
-
-def doc_guard_key(content: str, turn_id: str = "") -> str:
-    if is_hook_record(content, turn_id):
-        return f"{DOCSHA_PREFIX}{turn_id}:{guard_hash(content)}"
-    return f"{DOCSHA_PREFIX}{guard_hash(content)}"
-
-
-def _guard_candidates(prefix: str, content: str, turn_id: str = "") -> list:
-    """Every guard a stored record may own (§3.5, §3.16): the global one, and the turn's one when the
-    record has a turn_id. The content alone cannot tell which one the save used (an MCP save may begin
-    with "[user] " too), so a delete releases each candidate whose value is the deleted id, atomically."""
-    h = guard_hash(content)
-    keys = [f"{prefix}{h}"]
-    if turn_id:
-        keys.append(f"{prefix}{turn_id}:{h}")
-    return keys
-
-
-def single_guard_candidates(content: str, turn_id: str = "") -> list:
-    return _guard_candidates(SHA_PREFIX, content, turn_id)
-
-
-def doc_guard_candidates(content: str, turn_id: str = "") -> list:
-    return _guard_candidates(DOCSHA_PREFIX, content, turn_id)
-
-
-def remaining_ttl(ttl: int, written_at=None, now=None) -> int:
-    """The TTL of a hook save (§3.3): ttl_seconds counted from written_at (the epoch of the audit.log line
-    of the hook call that carried the text), not from now. No written_at (an MCP or CLI save), a value that
-    is not a finite number, or one in the future: ttl unchanged."""
-    if written_at is None or isinstance(written_at, bool) or not isinstance(written_at, (int, float)):
-        return ttl
-    if not math.isfinite(written_at):
-        return ttl
-    elapsed = (time.time() if now is None else now) - float(written_at)
-    if elapsed <= 0:
-        return ttl
-    return ttl - int(elapsed)
-
-
-def expire_at_ms(ttl: int, written_at=None, now=None):
-    """The fixed end of a hook save (§3.3, §12.6): written_at + ttl_seconds, in UNIX milliseconds. The save
-    script compares it with the Redis clock and writes it with PXAT / PEXPIREAT, so the time spent on the
-    embedding before the write does not lengthen the record's life. None where remaining_ttl() keeps
-    ttl_seconds (no written_at, not a finite number, or in the future): that save expires ttl_seconds after
-    the write."""
-    if written_at is None or isinstance(written_at, bool) or not isinstance(written_at, (int, float)):
-        return None
-    if not math.isfinite(written_at):
-        return None
-    if float(written_at) >= (time.time() if now is None else now):
-        return None
-    return int(float(written_at) * 1000) + int(ttl) * 1000
-
-
-def _check_field(name, value):
-    if value is None:
-        return ""
-    if not isinstance(value, str):
-        raise TypeError(f"{name} must be a string (got {type(value).__name__})")
-    return value
-
-
-class BackendError(Exception):
-    """Redis is not reachable (or has no RediSearch); the message is the recovery hint."""
+def validate_save_args(cfg: dict, owner_id=None, importance=None):
+    """(importance, None) or (None, error result)."""
+    if owner_id not in (None, "") and owner_id != cfg.get("owner_id"):
+        return None, {"status": "error", "saved": False, "reason": "owner_id mismatch"}
+    if importance is None or importance == "":
+        return 1.0, None
+    error = {"saved": False, "status": "error", "reason": f"importance must be numeric (got {importance})"}
+    if isinstance(importance, bool):
+        return None, error
+    try:
+        value = float(importance)
+    except (TypeError, ValueError):
+        return None, error
+    if math.isnan(value):
+        return None, error
+    return max(0.5, min(2.0, value)), None
 
 
 class Database:
     def __init__(self, cfg: dict, default_session: str = None):
         self.cfg = cfg
-        self.url = cfg.get("redis_url") or "redis://localhost:6379/0"
+        self.default_session = default_session or str(uuid.uuid4())
         self.client = None
-        self.connected = False
         self.index_ready = False
         self.index_error = None
+        self._up = None
         self._lock = threading.RLock()
-        self._state = None          # last state printed to stderr
         self._scripts = {}
-        env_session = os.environ.get("N3MC_SESSION_ID", "").strip()
-        self.default_session = default_session or env_session or str(uuid.uuid4())
-        processor.configure(cfg.get("embedding_model"))
 
-    # ── connection (§3.9) ────────────────────────────────────────────────
+    # ── connection ───────────────────────────────────────────────────────────
 
-    def _connect_url(self):
-        """The URL to connect with: for host "localhost", 127.0.0.1 when a TCP connection there succeeds
-        within 0.3 s (§3.3). Windows tries ::1 first; a Redis that listens on 127.0.0.1 only (docker -p
-        127.0.0.1:6379:6379) then costs the whole socket_connect_timeout (2 s) on every new connection."""
-        try:
-            p = urlparse(self.url)
-            if (p.hostname or "").lower() != "localhost":
-                return self.url
-            port = p.port or 6379
-            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
-                pass
-            netloc = p.netloc
-            at = netloc.rfind("@")
-            userinfo, hostport_part = (netloc[:at + 1], netloc[at + 1:]) if at >= 0 else ("", netloc)
-            new_hostport = "127.0.0.1" + hostport_part[len("localhost"):] \
-                if hostport_part.lower().startswith("localhost") else hostport_part
-            return urlunparse(p._replace(netloc=userinfo + new_hostport))
-        except (OSError, ValueError):
-            return self.url
+    @property
+    def url(self) -> str:
+        return self.cfg["redis_url"]
 
-    def _make_client(self):
-        url = self._connect_url()
-        try:
-            return redis.from_url(url, decode_responses=False, protocol=2,
-                                  socket_connect_timeout=2, socket_timeout=5)
-        except TypeError:
-            return redis.from_url(url, decode_responses=False,
-                                  socket_connect_timeout=2, socket_timeout=5)
+    def hint(self, status: str = "unreachable") -> str:
+        if status == "no_index":
+            return (
+                f"The Redis at {config.hostport(self.url)} does not provide RediSearch (FT.CREATE failed: "
+                f"{self.index_error}). N3MC Lite needs Redis Stack, not plain Redis: docker run -d --name "
+                "redis-stack -p 127.0.0.1:6379:6379 redis/redis-stack-server:latest"
+            )
+        return config.backend_hint(self.url)
 
-    def _close_client(self):
-        c = self.client
-        self.client = None
-        self._scripts = {}
-        if c is not None:
-            try:
-                c.close()
-            except Exception:  # noqa: BLE001
-                pass
-
-    def _log_state(self, state, extra=""):
-        if state != self._state:
-            self._state = state
-            print(f"[n3mc-lite] Redis {state} ({hostport(self.url)}){extra}", file=sys.stderr)
-
-    def mark_disconnected(self):
+    def mark_disconnected(self) -> None:
         with self._lock:
-            self.connected = False
-            self._close_client()
-            self._log_state("disconnected")
+            if self._up is not False:
+                print(f"[n3mc-lite] lost the connection to Redis at {config.hostport(self.url)}", file=sys.stderr)
+            self._up = False
 
     def ensure_connected(self, ephemeral: bool = True) -> str:
-        """"ok", or the recovery hint (Redis unreachable, or no RediSearch)."""
+        """PING, reconnecting when needed. 'ok', 'unreachable' or 'no_index'."""
         with self._lock:
-            if self.client is not None and self.connected:
+            if self.client is not None and self._up:
                 try:
                     self.client.ping()
-                    if not self.index_ready:
-                        self.ensure_index()
-                    if not self.index_ready:
-                        return no_search_hint(self.url, self.index_error)
-                    return "ok"
-                except (redis.ConnectionError, redis.TimeoutError, OSError):
-                    self.connected = False
-            self._close_client()
+                    return self._index_status()
+                except redis.RedisError:
+                    self.mark_disconnected()
+            if self.client is not None:
+                try:
+                    self.client.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.client = None
+            self.index_ready = False
             try:
-                self.client = self._make_client()
+                self.client = create_client(self.url)
+                self._scripts = {}
                 self.client.ping()
-            except (redis.ConnectionError, redis.TimeoutError, OSError, ValueError) as e:
-                self._close_client()
-                self.connected = False
-                self._log_state("unreachable", f": {type(e).__name__}")
-                return backend_hint(self.url)
-            self.connected = True
-            self._log_state("connected")
-            try:
+                if self._up is False:
+                    print(f"[n3mc-lite] reconnected to Redis at {config.hostport(self.url)}", file=sys.stderr)
+                self._up = True
                 if ephemeral:
                     self.enforce_ephemeral()
-                self.ensure_index()
-            except (redis.ConnectionError, redis.TimeoutError, OSError):
-                self.connected = False
-                self._close_client()
-                return backend_hint(self.url)
-            if not self.index_ready:
-                return no_search_hint(self.url, self.index_error)
+            except (redis.RedisError, ValueError) as exc:
+                if self._up is not False:
+                    print(f"[n3mc-lite] {config.backend_hint(self.url)} ({type(exc).__name__})", file=sys.stderr)
+                self._up = False
+                return "unreachable"
+            return self._index_status()
+
+    def _index_status(self) -> str:
+        if self.index_ready:
             return "ok"
+        try:
+            self.ensure_index()
+        except CONNECTION_ERRORS:
+            self.mark_disconnected()
+            return "unreachable"
+        return "ok" if self.index_ready else "no_index"
 
-    def _require(self):
-        if self.client is None or not self.connected:
-            raise redis.ConnectionError("not connected")
-        return self.client
-
-    def _script(self, name, body):
-        s = self._scripts.get(name)
-        if s is None:
-            s = self._require().register_script(body)
-            self._scripts[name] = s
-        return s
-
-    def _add_notice(self, message):
-        notices = self.cfg.setdefault("_notices", [])
-        if message not in notices:
-            notices.append(message)
-            print(f"[n3mc-lite] {message}", file=sys.stderr)
-
-    # ── ephemeral (§3.4) ─────────────────────────────────────────────────
-
-    def enforce_ephemeral(self):
-        c = self._require()
-        own_db = str(c.connection_pool.connection_kwargs.get("db", 0) or 0)
+    def enforce_ephemeral(self) -> None:
+        """Turn persistence off, but only on a Redis that is N3MC's alone."""
         shared = False
         try:
-            ks = c.info("keyspace")
-            for name, stats in (ks or {}).items():
-                n = _s(name)
-                if n.startswith("db") and n[2:] != own_db:
-                    keys = stats.get("keys", 0) if isinstance(stats, dict) else 1
-                    if keys:
-                        shared = True
-                        break
+            keyspace = self.client.info("keyspace")
+            own = f"db{config.redis_db(self.url)}"
+            shared = any(name != own for name in keyspace)
         except redis.ResponseError:
             shared = True
         if not shared:
-            for key in c.scan_iter(count=1000):
-                k = _s(key)
-                if not (k.startswith(MEM_PREFIX) or k.startswith(DOC_PREFIX) or k.startswith(DOCSHA_PREFIX)):
+            for key in self.client.scan_iter(count=1000):
+                if not _s(key).startswith((MEM_PREFIX, DOC_PREFIX, DOCSHA_PREFIX)):
                     shared = True
                     break
+        docker = "docker run -d --name redis-stack -p 127.0.0.1:6379:6379 redis/redis-stack-server:latest"
         if shared:
-            self._add_notice(
-                f"shared_redis: the Redis at {hostport(self.url)} also holds keys that are not N3MC's, so its "
-                "persistence settings were left unchanged. N3MC memories in it may survive a Redis restart. "
-                "Use a dedicated container (docker run -d --name redis-stack -p 127.0.0.1:6379:6379 "
-                "redis/redis-stack-server:latest) for Lite.")
-            return False
+            config.add_notice(self.cfg, (
+                f"shared_redis: the Redis at {config.hostport(self.url)} also holds keys that are not N3MC's, "
+                "so its persistence settings were left unchanged. N3MC memories in it may survive a Redis "
+                f"restart. Use a dedicated container ({docker}) for Lite."
+            ))
+            return
         try:
-            c.config_set("appendonly", "no")
-            c.config_set("save", "")
-            return True
-        except redis.ResponseError as e:
-            print(f"[n3mc-lite] CONFIG SET was refused: {e}", file=sys.stderr)
-            self._add_notice(
-                f"config_refused: the Redis at {hostport(self.url)} refused CONFIG SET ({e}), so its "
-                "persistence may still be on and N3MC memories may survive a Redis restart. Use a dedicated "
-                "container (docker run -d --name redis-stack -p 127.0.0.1:6379:6379 "
-                "redis/redis-stack-server:latest) for Lite.")
-            return False
+            self.client.config_set("appendonly", "no")
+            self.client.config_set("save", "")
+        except redis.ResponseError as exc:
+            config.add_notice(self.cfg, (
+                f"config_refused: the Redis at {config.hostport(self.url)} refused CONFIG SET ({exc}), so "
+                f"persistence may still be enabled. Use a dedicated container ({docker}) for Lite."
+            ))
 
-    # ── index (§3.5, §3.7, §3.9) ─────────────────────────────────────────
+    # ── index ────────────────────────────────────────────────────────────────
 
-    def _index_info(self):
-        info = self._require().execute_command("FT.INFO", INDEX_NAME)
-        d = {}
-        for k, v in zip(info[::2], info[1::2]):
-            d[_s(k)] = v
-        attrs = {}
-        for a in d.get("attributes") or []:
-            items = {}
-            for k, v in zip(a[::2], a[1::2]):
-                items[_s(k).lower()] = v
-            name = _s(items.get("attribute") or items.get("identifier"))
-            attrs[name] = items
-        return attrs
-
-    def _create_index(self):
-        dim = int(self.cfg.get("embedding_dim", 768))
-        self._require().execute_command(
-            "FT.CREATE", INDEX_NAME, "ON", "HASH", "PREFIX", "1", MEM_PREFIX, "SCHEMA",
+    def _create_index(self) -> None:
+        self.client.execute_command(
+            "FT.CREATE", INDEX, "ON", "HASH", "PREFIX", 1, MEM_PREFIX, "SCHEMA",
             "content_fts", "TEXT", "WEIGHT", "1.0",
             "content_ngram", "TEXT", "WEIGHT", "0.8",
             "timestamp_epoch", "NUMERIC", "SORTABLE",
-            "owner_id", "TAG",
-            "local_id", "TAG",
-            "agent_name", "TAG",
-            "session_id", "TAG",
-            "turn_id", "TAG",
-            "importance", "NUMERIC",
-            "access_count", "NUMERIC",
+            "owner_id", "TAG", "local_id", "TAG", "agent_name", "TAG", "session_id", "TAG", "turn_id", "TAG",
+            "importance", "NUMERIC", "access_count", "NUMERIC",
             "parent_id", "TAG",
-            "embedding", "VECTOR", "FLAT", "6", "TYPE", "FLOAT32", "DIM", str(dim),
+            "embedding", "VECTOR", "FLAT", 6, "TYPE", "FLOAT32", "DIM", self.cfg["embedding_dim"],
             "DISTANCE_METRIC", "COSINE",
         )
 
-    def ensure_index(self):
-        dim = int(self.cfg.get("embedding_dim", 768))
+    def _index_shape(self):
+        """(attribute names, vector dimension or None) of the existing index."""
+        info = _pairs(self.client.execute_command("FT.INFO", INDEX))
+        names, dim = set(), None
+        for attribute in info.get("attributes", []):
+            flat = [_s(x) if not isinstance(x, list) else x for x in attribute]
+            lowered = [x.lower() if isinstance(x, str) else x for x in flat]
+            if "attribute" in lowered:
+                names.add(flat[lowered.index("attribute") + 1])
+            if "dim" in lowered:
+                dim = int(flat[lowered.index("dim") + 1])
+        return names, dim
+
+    def ensure_index(self) -> None:
+        """Create the index if it is missing. Connection errors propagate."""
         try:
-            self._create_index()
-            self.index_ready = True
-            self.index_error = None
-            return True
-        except redis.ResponseError as e:
-            msg = str(e)
-            if "already exists" not in msg.lower():
-                self.index_ready = False
-                self.index_error = msg
-                print(f"[n3mc-lite] FT.CREATE failed: {msg}", file=sys.stderr)
-                return False
-        self.index_ready = True
-        self.index_error = None
-        try:
-            attrs = self._index_info()
-        except redis.ResponseError:
-            return True
-        old_dim = None
-        emb = attrs.get("embedding")
-        if emb is not None:
-            try:
-                old_dim = int(_s(emb.get("dim")))
-            except (TypeError, ValueError):
-                old_dim = None
-        if old_dim is not None and old_dim != dim:
-            self._add_notice(
-                f"index_dim_mismatch: the existing index {INDEX_NAME} was built for {old_dim} dimensions but "
-                f"embedding_dim is {dim}; new vectors are not indexed. Drop the index (FT.DROPINDEX "
-                f"{INDEX_NAME}) or flush the test DB, then restart.")
-            return True
-        if "content_fts" not in attrs:
-            try:
-                self._require().execute_command("FT.DROPINDEX", INDEX_NAME)
-            except redis.ResponseError as e:
-                if "unknown index" not in str(e).lower():
-                    raise
             try:
                 self._create_index()
-            except redis.ResponseError as e:
-                if "already exists" not in str(e).lower():
-                    self.index_ready = False
-                    self.index_error = str(e)
-                    return False
-            print(f"[n3mc-lite] rebuilt the index {INDEX_NAME} for the content_fts field", file=sys.stderr)
-        return True
+            except redis.ResponseError as exc:
+                if "already exists" not in str(exc).lower():
+                    raise
+                names, dim = self._index_shape()
+                wanted = self.cfg["embedding_dim"]
+                if dim is not None and dim != wanted:
+                    config.add_notice(self.cfg, (
+                        f"index_dim_mismatch: the existing index {INDEX} was built for {dim} dimensions but "
+                        f"embedding_dim is {wanted}; new vectors are not indexed. Drop the index "
+                        f"(FT.DROPINDEX {INDEX}) or flush the test DB, then restart."
+                    ))
+                elif "content_fts" not in names:
+                    try:
+                        self.client.execute_command("FT.DROPINDEX", INDEX)
+                    except redis.ResponseError as drop_error:
+                        if "unknown index" not in str(drop_error).lower():
+                            raise
+                    try:
+                        self._create_index()
+                    except redis.ResponseError as again:
+                        if "already exists" not in str(again).lower():
+                            raise
+            self.index_ready = True
+            self.index_error = None
+        except redis.ResponseError as exc:
+            self.index_ready = False
+            self.index_error = str(exc)
 
-    # ── save (§3.8, §3.11, §3.13, §3.16) ─────────────────────────────────
+    def _rebuild_index(self) -> None:
+        """Drop and recreate the index (records stay), then wait for it to be read again.
+
+        Writing `embedding` into an indexed record makes RediSearch index it again, and the
+        entry it replaces lowers that record's BM25 score until enough such documents pile
+        up for the garbage collector. A fresh index brings it back (spec §3.10).
+        """
+        try:
+            _, dim = self._index_shape()
+        except redis.ResponseError:
+            dim = None
+        if dim is not None and dim != self.cfg["embedding_dim"]:
+            return  # index_dim_mismatch: the user decides (§3.10); do not reindex old vectors
+        try:
+            self.client.execute_command("FT.DROPINDEX", INDEX)
+        except redis.ResponseError as exc:
+            if "unknown index" not in str(exc).lower() and "no such index" not in str(exc).lower():
+                raise
+        self.index_ready = False
+        self.ensure_index()
+        deadline = time.monotonic() + REINDEX_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                info = _pairs(self.client.execute_command("FT.INFO", INDEX))
+            except redis.ResponseError:
+                break
+            if _s(info.get("indexing", b"0")) in ("0", "0.0"):
+                break
+            time.sleep(0.05)
+
+    def _ft_search(self, *args):
+        try:
+            return self.client.execute_command("FT.SEARCH", INDEX, *args)
+        except redis.ResponseError as exc:
+            message = str(exc).lower()
+            if "no such index" not in message and "unknown index" not in message:
+                raise
+            self.ensure_index()
+            return self.client.execute_command("FT.SEARCH", INDEX, *args)
+
+    def _script(self, source: str):
+        script = self._scripts.get(source)
+        if script is None:
+            script = self._scripts[source] = self.client.register_script(source)
+        return script
+
+    # ── save ─────────────────────────────────────────────────────────────────
 
     def save_memory(self, content, agent_name=None, owner_id=None, importance=None, session_id=None,
-                    turn_id=None, role=None, embed=True, no_model_wait=False, written_at=None):
-        cfg = self.cfg
-        content = sanitize_surrogates(content)
-        agent_name = sanitize_surrogates(agent_name)
-        session_id = sanitize_surrogates(session_id)
-        turn_id = sanitize_surrogates(turn_id)
-        if owner_id is not None and owner_id != "" and owner_id != cfg.get("owner_id"):
-            return {"status": "error", "saved": False, "reason": "owner_id mismatch"}
-        if importance is None or importance == "":
-            imp = 1.0
-        else:
-            if isinstance(importance, bool) or not isinstance(importance, (int, float)) \
-                    or (isinstance(importance, float) and math.isnan(importance)):
-                return {"saved": False, "status": "error",
-                        "reason": f"importance must be numeric (got {importance})"}
-            imp = max(0.5, min(2.0, float(importance)))
-        if not isinstance(content, str):
-            return {"status": "error", "saved": False, "reason": "empty content"}
-        content = content.strip()
-        if not content:
-            return {"status": "error", "saved": False, "reason": "empty content"}
-        if not has_visible_text(content):
-            return {"status": "error", "saved": False, "reason": "empty content (no visible characters)"}
-        if cfg.get("skip_code_blocks") and "```" in content:
+                    turn_id=None, role=None, embed=True, written_at=None) -> dict:
+        def error(reason):
+            return {"status": "error", "saved": False, "reason": reason}
+
+        if content is None:
+            return error("empty content")
+        for name, value in (("content", content), ("agent_name", agent_name),
+                            ("session_id", session_id), ("turn_id", turn_id)):
+            if value is not None and not isinstance(value, str):
+                return error(f"{name} must be a string (got {type(value).__name__})")
+        content, agent_name, session_id, turn_id = (
+            processor.sanitize_surrogates(v) for v in (content, agent_name, session_id, turn_id))
+        importance, problem = validate_save_args(self.cfg, owner_id, importance)
+        if problem:
+            return problem
+        body = content.strip()
+        if not body:
+            return error("empty content")
+        if not processor.has_visible_text(body):
+            return error("empty content (no visible characters)")
+        if self.cfg["skip_code_blocks"] and "```" in body:
             return {"status": "skipped_code", "saved": False}
-        body = purify(content)
-        try:
-            agent_name = _check_field("agent_name", agent_name)
-            session_id = _check_field("session_id", session_id)
-            turn_id = _check_field("turn_id", turn_id)
-        except TypeError as e:
-            return {"status": "error", "saved": False, "reason": str(e)}
-        if not session_id.strip():
-            session_id = self.default_session
-        threshold = int(cfg.get("chunk_threshold", 400))
-        overlap = int(cfg.get("chunk_overlap", 100))
-        ttl_full = int(cfg.get("ttl_seconds", 604800))
-        ttl = remaining_ttl(ttl_full, written_at)
-        if ttl <= 0:
+        body = processor.purify(body)
+
+        ttl = self.cfg["ttl_seconds"]
+        now = time.time()
+        deadline = expire_at_ms(written_at, ttl, now)
+        if deadline is not None and remaining_ttl(written_at, ttl, now) <= 0:
             return {"status": "expired", "saved": False}
-        deadline = expire_at_ms(ttl_full, written_at)
+        expiry = ("at", deadline) if deadline is not None else ("ex", ttl)
+
         prefix = f"[{role}] " if role else ""
-        client = self._require()
-        now = datetime.now(timezone.utc)
-        ts = now.isoformat()
-        epoch = now.timestamp()
-        base = {
-            "timestamp": ts,
-            "timestamp_epoch": repr(epoch),
-            "owner_id": cfg.get("owner_id", ""),
-            "local_id": cfg.get("local_id", ""),
-            "agent_name": agent_name,
-            "session_id": session_id,
-            "turn_id": turn_id,
-        }
-        warnings = []
-        if len(body) <= threshold:
-            stored = prefix + body
-            gkey = (f"{SHA_PREFIX}{turn_id}:{guard_hash(stored)}" if (role and turn_id)
-                    else f"{SHA_PREFIX}{guard_hash(stored)}")
-            if client.exists(gkey):
-                return {"status": "duplicate", "saved": False}
-            vec = None
-            if embed:
-                vec = processor.embed(stored, "passage", no_wait=no_model_wait)
-                if vec is None:
-                    warnings.append(("embedding_unavailable", processor.model_unavailable_message()))
-            rid = _uuid7()
-            fts = processor.fts_text(body)
-            fields = dict(base)
-            fields.update({
-                "id": rid, "content": stored, "content_fts": fts, "content_ngram": processor.build_ngram(fts),
-                "importance": repr(imp), "access_count": "0", "parent_id": "",
-            })
-            if vec is not None:
-                fields["embedding"] = pack_vector(vec)
-            ok = self._run_save(gkey, rid, ttl, [(MEM_PREFIX + rid, fields)], deadline)
-            if ok < 0:
-                return {"status": "expired", "saved": False}
-            if not ok:
-                return {"status": "duplicate", "saved": False}
-            if deadline is not None:
-                ttl = max(1, (deadline - int(time.time() * 1000)) // 1000)
-            result = {"status": "saved", "saved": True, "id": rid, "ttl_seconds": ttl}
-        else:
-            stored_doc = prefix + body
-            gkey = (f"{DOCSHA_PREFIX}{turn_id}:{guard_hash(stored_doc)}" if (role and turn_id)
-                    else f"{DOCSHA_PREFIX}{guard_hash(stored_doc)}")
-            existing = client.get(gkey)
-            if existing is not None:
-                return {"status": "duplicate", "saved": False, "parent_id": _s(existing)}
-            chunks = chunk_text(body, threshold, overlap)
-            n = len(chunks)
+        full = prefix + body
+        turn = turn_id or ""
+        scope = f"{turn}:" if role and turn else ""
+        is_document = len(body) > self.cfg["chunk_threshold"]
+        guard = (DOCSHA_PREFIX if is_document else SHA_PREFIX) + scope + processor.sha1_hex(full)
+
+        existing = self.client.get(guard)
+        if existing is not None:
+            return self._duplicate(is_document, existing)
+
+        if is_document:
+            pieces = processor.chunk_text(body, self.cfg["chunk_threshold"], self.cfg["chunk_overlap"])
+            total = len(pieces)
             if role:
-                chunk_contents = ([f"[{role}] {chunks[0]}"] if n == 1
-                                  else [f"[{role} {i + 1}/{n}] {c}" for i, c in enumerate(chunks)])
+                if total == 1:
+                    stored = [prefix + pieces[0]]
+                else:
+                    stored = [f"[{role} {i}/{total}] {p}" for i, p in enumerate(pieces, 1)]
             else:
-                chunk_contents = list(chunks)
-            vecs = None
-            if embed:
-                vecs = processor.embed_many(chunk_contents, "passage", no_wait=no_model_wait)
-                if vecs is None:
-                    warnings.append(("embedding_unavailable", processor.model_unavailable_message()))
-            pid = _uuid7()
-            chunk_ids = [_uuid7() for _ in chunks]
-            records = []
-            doc_fields = dict(base)
-            doc_fields.update({"id": pid, "content": stored_doc, "chunk_count": str(n),
-                               "chunk_ids": " ".join(chunk_ids)})
-            records.append((DOC_PREFIX + pid, doc_fields))
-            for i, (cid, cc, raw_chunk) in enumerate(zip(chunk_ids, chunk_contents, chunks)):
-                fts = processor.fts_text(raw_chunk)
-                f = dict(base)
-                f.update({"id": cid, "content": cc, "content_fts": fts,
-                          "content_ngram": processor.build_ngram(fts), "importance": repr(imp),
-                          "access_count": "0", "parent_id": pid})
-                if vecs is not None:
-                    f["embedding"] = pack_vector(vecs[i])
-                records.append((MEM_PREFIX + cid, f))
-            ok = self._run_save(gkey, pid, ttl, records, deadline)
-            if ok < 0:
-                return {"status": "expired", "saved": False}
-            if not ok:
-                existing = client.get(gkey)
-                return {"status": "duplicate", "saved": False, "parent_id": _s(existing)}
-            if deadline is not None:
-                ttl = max(1, (deadline - int(time.time() * 1000)) // 1000)
-            result = {"status": "saved", "saved": True, "parent_id": pid, "chunks": n, "saved_count": n,
-                      "ids": chunk_ids, "ttl_seconds": ttl}
-        if self.cfg.get("_config_unreadable"):
-            warnings.append(("config_unreadable",
-                             "config.json could not be read, so this entry was saved under a temporary "
-                             "owner_id and will not be visible after the server restarts. Fix "
-                             f"{self.cfg.get('_config_path', 'config.json')} and restart the MCP client."))
-        for w, d in warnings:
-            add_warning(result, w, d)
+                stored = pieces
+        else:
+            pieces, stored = [body], [full]
+
+        vectors = processor.embed_many(stored, "passage", self.cfg["embedding_model"]) if embed else None
+
+        stamp = time.time()
+        common = {
+            "timestamp": datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
+            "timestamp_epoch": f"{stamp:.6f}",
+            "owner_id": self.cfg["owner_id"],
+            "local_id": self.cfg["local_id"],
+            "agent_name": agent_name or "",
+            "session_id": session_id or self.default_session,
+            "turn_id": turn,
+        }
+        parent_id = str(uuid7()) if is_document else ""
+        records = []
+        chunk_ids = []
+        for index, (piece, text) in enumerate(zip(pieces, stored)):
+            record_id = str(uuid7())
+            chunk_ids.append(record_id)
+            indexed = processor.fts_text(piece)
+            fields = {
+                "id": record_id, "content": text,
+                "content_ngram": processor.content_ngram(indexed), "content_fts": indexed,
+                **common, "importance": importance, "access_count": 0, "parent_id": parent_id,
+            }
+            if vectors is not None:
+                fields["embedding"] = vectors[index]
+            records.append((MEM_PREFIX + record_id, fields))
+        if is_document:
+            records.insert(0, (DOC_PREFIX + parent_id, {
+                "id": parent_id, "content": full, **common,
+                "chunk_count": len(chunk_ids), "chunk_ids": " ".join(chunk_ids),
+            }))
+        owner_key = parent_id if is_document else chunk_ids[0]
+
+        outcome = self._write(guard, owner_key, records, expiry)
+        if outcome == -1:
+            return {"status": "expired", "saved": False}
+        if outcome == 0:
+            return self._duplicate(is_document, self.client.get(guard))
+
+        left = ttl if deadline is None else max(0, int((deadline - time.time() * 1000) // 1000))
+        if is_document:
+            result = {"status": "saved", "saved": True, "parent_id": parent_id, "chunks": len(chunk_ids),
+                      "saved_count": len(chunk_ids), "ids": chunk_ids, "ttl_seconds": left}
+        else:
+            result = {"status": "saved", "saved": True, "id": owner_key, "ttl_seconds": left}
+        if embed and vectors is None:
+            result["warning"] = "embedding_unavailable"
+            result["detail"] = processor.model_notice(self.cfg["embedding_model"])
         return result
 
-    def _run_save(self, guard_key, owner_value, ttl, records, expire_at=None) -> int:
-        """1 saved, 0 duplicate (the guard exists), -1 expired (expire_at, in UNIX ms, is already past by the
-        Redis clock; nothing is written). With expire_at the guard and every record end at that fixed time;
-        without it they end ttl seconds after the write."""
-        keys = [guard_key] + [k for k, _ in records]
-        argv = [owner_value] + (["at", str(int(expire_at))] if expire_at is not None else ["ex", str(ttl)])
-        for _key, fields in records:
-            argv.append(str(len(fields)))
-            for fk, fv in fields.items():
-                argv.append(fk)
-                argv.append(fv if isinstance(fv, bytes) else str(fv))
-        script = self._script("save", _SAVE_WITH_GUARD)
+    @staticmethod
+    def _duplicate(is_document: bool, existing) -> dict:
+        result = {"status": "duplicate", "saved": False}
+        if is_document and existing is not None:
+            result["parent_id"] = _s(existing)
+        return result
+
+    def _write(self, guard: str, owner_id: str, records: list, expiry: tuple) -> int:
+        keys = [guard] + [key for key, _ in records]
+        args = [owner_id, expiry[0], expiry[1]]
+        for _, fields in records:
+            args.append(len(fields))
+            for name, value in fields.items():
+                args.extend((name, value))
         try:
-            res = script(keys=keys, args=argv)
-        except redis.ResponseError:
-            self._release_guard(guard_key, owner_value, records[0][0])
+            return int(self._script(SAVE_WITH_GUARD)(keys=keys, args=args))
+        except Exception:
+            try:
+                self._script(RELEASE_FAILED_GUARD)(keys=[guard, keys[1]], args=[owner_id])
+            except Exception:  # noqa: BLE001
+                pass
             raise
-        return int(res or 0)
 
-    def _release_guard(self, guard_key, owner_value, record_key):
-        try:
-            self._script("release", _RELEASE_GUARD)(keys=[guard_key, record_key], args=[owner_value])
-        except Exception:  # noqa: BLE001
-            pass
+    # ── search ───────────────────────────────────────────────────────────────
 
-    # ── search (§3.6, §3.11, §3.12, §3.14) ───────────────────────────────
-
-    def _time_filter(self, since, until):
+    @staticmethod
+    def _time_filter(since, until) -> str:
         if since is None and until is None:
             return ""
-        lo = "-inf" if since is None else repr(float(since))
-        hi = "+inf" if until is None else repr(float(until))
-        return f"@timestamp_epoch:[{lo} {hi}]"
+        low = "-inf" if since is None else f"{since:.6f}"
+        high = "+inf" if until is None else f"{until:.6f}"
+        return f"@timestamp_epoch:[{low} {high}]"
 
-    def _row_from_doc(self, doc):
-        row = {k: _s(getattr(doc, k, "")) for k in _RETURN_FIELDS}
-        row["id"] = _doc_bare_id(doc.id)
-        return row
+    def _row(self, key, flat) -> dict:
+        fields = _pairs(flat)
+        row = {name: _s(fields.get(name)) for name in RETURN_FIELDS}
+        row["id"] = _bare(key)
+        row["timestamp_epoch"] = _float(fields.get("timestamp_epoch"))
+        row["importance"] = _float(fields.get("importance"), 1.0)
+        return row, fields
 
-    def _vector_search(self, qvec, k, since=None, until=None):
-        tf = self._time_filter(since, until)
-        base = f"({tf})" if tf else "*"
-        q = (Query(f"{base}=>[KNN {k} @embedding $vec AS __dist]")
-             .sort_by("__dist").return_fields(*_RETURN_FIELDS, "__dist").paging(0, k).dialect(2))
+    def _vector_search(self, vector: bytes, k: int, time_filter: str) -> list:
+        base = time_filter or "*"
+        fields = list(RETURN_FIELDS) + ["__dist"]
         try:
-            res = self._require().ft(INDEX_NAME).search(q, query_params={"vec": pack_vector(qvec)})
-        except (redis.ConnectionError, redis.TimeoutError):
+            reply = self._ft_search(
+                f"{base}=>[KNN {k} @embedding $vec AS __dist]", "PARAMS", 2, "vec", vector,
+                "SORTBY", "__dist", "RETURN", len(fields), *fields, "LIMIT", 0, k, "DIALECT", 2)
+        except CONNECTION_ERRORS:
             raise
-        except redis.ResponseError as e:
-            print(f"[n3mc-lite] vector search failed: {e}", file=sys.stderr)
+        except redis.RedisError as exc:
+            print(f"[n3mc-lite] vector search skipped: {exc}", file=sys.stderr)
             return []
-        owner = self.cfg.get("owner_id")
         rows = []
-        for doc in res.docs:
-            row = self._row_from_doc(doc)
-            if row["owner_id"] != owner:
+        for i in range(1, len(reply) - 1, 2):
+            row, raw = self._row(reply[i], reply[i + 1])
+            if row["owner_id"] != self.cfg["owner_id"] or "__dist" not in raw:
                 continue
-            row["_cos"] = processor.cos_from_distance(getattr(doc, "__dist", None))
+            row["cos"] = processor.cos_sim_from_distance(_float(raw["__dist"], 1.0))
             rows.append(row)
         return rows
 
-    def _bm25_search(self, query, k, since=None, until=None):
+    def _bm25_search(self, query: str, k: int, time_filter: str) -> list:
         terms = processor.drop_lone_cjk_tokens(processor.prepare_query(query)).split()
         if not terms:
             return []
-        q = "|".join(terms)
-        fts = f"(@content_fts:({q}) | @content_ngram:({q}))"
-        tf = self._time_filter(since, until)
-        if tf:
-            fts = f"({fts}) {tf}"
-        res = None
+        joined = "|".join(terms)
+        text = f"(@content_fts:({joined}) | @content_ngram:({joined}))"
+        if time_filter:
+            text = f"{text} {time_filter}"
+        reply = None
         for scorer in ("BM25", "BM25STD", None):
-            qq = Query(fts).with_scores().return_fields(*_RETURN_FIELDS).paging(0, k).dialect(2)
-            if scorer:
-                qq = qq.scorer(scorer)
+            extra = ("SCORER", scorer) if scorer else ()
             try:
-                res = self._require().ft(INDEX_NAME).search(qq)
+                reply = self._ft_search(
+                    text, "WITHSCORES", *extra, "RETURN", len(RETURN_FIELDS), *RETURN_FIELDS,
+                    "LIMIT", 0, k, "DIALECT", 2)
                 break
-            except (redis.ConnectionError, redis.TimeoutError):
+            except CONNECTION_ERRORS:
                 raise
-            except redis.ResponseError as e:
-                if scorer is None or "scorer" not in str(e).lower():
-                    print(f"[n3mc-lite] keyword search failed: {e}", file=sys.stderr)
+            except redis.RedisError as exc:
+                if "scorer" not in str(exc).lower():
+                    print(f"[n3mc-lite] keyword search skipped: {exc}", file=sys.stderr)
                     return []
-        if res is None:
-            return []
-        owner = self.cfg.get("owner_id")
         rows = []
-        for doc in res.docs:
-            row = self._row_from_doc(doc)
-            if row["owner_id"] != owner:
+        if reply is None:
+            return rows
+        for i in range(1, len(reply) - 2, 3):
+            row, _ = self._row(reply[i], reply[i + 2])
+            if row["owner_id"] != self.cfg["owner_id"]:
                 continue
-            row["_bm25"] = _f(getattr(doc, "score", 0.0))
+            row["bm25"] = _float(reply[i + 1])
             rows.append(row)
         return rows
 
-    def _fetch_docs(self, parent_ids):
-        c = self._require()
-        pipe = c.pipeline(transaction=False)
-        for pid in parent_ids:
-            pipe.hmget(DOC_PREFIX + pid, ["content", "chunk_count", "chunk_ids", "turn_id", "timestamp",
-                                          "timestamp_epoch", "session_id", "owner_id"])
-        out = {}
-        for pid, vals in zip(parent_ids, pipe.execute()):
-            if vals and vals[0] is not None:
-                out[pid] = {"content": _s(vals[0]), "chunk_count": int(_f(vals[1], 0)),
-                            "chunk_ids": _s(vals[2]).split(), "turn_id": _s(vals[3]),
-                            "timestamp": _s(vals[4]), "timestamp_epoch": _s(vals[5]),
-                            "session_id": _s(vals[6]), "owner_id": _s(vals[7])}
-        return out
-
-    def _resolve_parents(self, rows, docs):
-        """Fold chunk hits into their parent documents; keep the best-scored hit per parent (rows must be
-        sorted best first). Orphan chunks stay as single rows. A parent row keeps the texts of its best
-        DOC_HIT_CHUNKS hit chunks in _hit_texts: the excerpt of a long parent is made from them."""
-        hits = {}
-        for r in rows:
-            pid = r.get("parent_id") or ""
-            if pid and pid in docs:
-                lst = hits.setdefault(pid, [])
-                if len(lst) < DOC_HIT_CHUNKS and r.get("content") and r.get("content") not in lst:
-                    lst.append(r["content"])
-        out = []
-        seen = set()
-        for r in rows:
-            pid = r.get("parent_id") or ""
-            if pid and pid in docs:
-                if pid in seen:
-                    continue
-                seen.add(pid)
-                d = docs[pid]
-                nr = dict(r)
-                nr["_chunk_id"] = r["id"]
-                nr["id"] = pid
-                nr["content"] = d["content"]
-                nr["_doc"] = True
-                nr["chunk_count"] = d["chunk_count"]
-                nr["chunk_ids"] = d["chunk_ids"]
-                nr["turn_id"] = d["turn_id"] or r.get("turn_id", "")
-                nr["_hit_texts"] = hits.get(pid) or [r.get("content", "")]
-                out.append(nr)
-            else:
-                key = ("id", r["id"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                nr = dict(r)
-                nr["_chunk_id"] = r["id"]
-                nr["_doc"] = False
-                out.append(nr)
-        return out
-
-    def _score(self, row, cos, kw, effective_session, now):
-        cfg = self.cfg
-        decay = processor.time_decay(row.get("timestamp_epoch"), cfg.get("half_life_days", 3), now=now)
-        bl = processor.b_local(row.get("importance") or 1.0)
-        bs = (cfg.get("b_session_match", 1.0) if (effective_session and row.get("session_id") == effective_session)
-              else cfg.get("b_session_mismatch", 0.6))
-        base = cos * 0.7 + kw * 0.3
-        row["_base"] = base
-        row["score"] = base * decay * bl * bs
-        row["filter_score"] = base * bl
-
-    def _rerank(self, rows, query):
-        cfg = self.cfg
-        if not cfg.get("lexical_rerank_enabled", True):
-            return
-        for r in rows:
-            bonus = processor.lexical_bonus(query, r.get("content", ""), cfg.get("rerank_weight", 0.3),
-                                            cfg.get("rerank_phrase_weight", 0.2))
-            r["score"] += bonus
-            r["filter_score"] += bonus
-
-    @staticmethod
-    def _newest_key(r):
-        return (_f(r.get("timestamp_epoch"), 0.0), r.get("id", ""))
-
-    def _version_order(self, rows):
-        cfg = self.cfg
-        if not cfg.get("version_order_enabled", True) or len(rows) < 2:
-            return rows
-        min_chars = int(cfg.get("version_min_chars", 100))
-        thr = float(cfg.get("version_sim_threshold", 0.98))
-        rep_keys = []
-        for r in rows:
-            if r.get("_doc"):
-                cids = r.get("chunk_ids") or []
-                rep_keys.append(MEM_PREFIX + cids[0] if cids else None)
-            else:
-                rep_keys.append(MEM_PREFIX + r.get("_chunk_id", r["id"]))
-        c = self._require()
-        pipe = c.pipeline(transaction=False)
-        for k in rep_keys:
-            if k:
-                pipe.hmget(k, ["embedding", "content"])
-        fetched = iter(pipe.execute()) if any(rep_keys) else iter(())
-        reps = []
-        for k in rep_keys:
-            if not k:
-                reps.append(None)
-                continue
-            emb, text = next(fetched)
-            vec = unpack_vector(emb) if emb else None
-            if vec is None or len(_s(text)) < min_chars:
-                reps.append(None)
-            else:
-                reps.append(vec)
-        n = len(rows)
-        parent = list(range(n))
-
-        def find(i):
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        for i in range(n):
-            if reps[i] is None:
-                continue
-            for j in range(i + 1, n):
-                if reps[j] is None:
-                    continue
-                if processor.cosine(reps[i], reps[j]) >= thr:
-                    parent[find(i)] = find(j)
-        groups = {}
-        for i in range(n):
-            if reps[i] is not None:
-                groups.setdefault(find(i), []).append(i)
-        out = list(rows)
-        gno = 0
-        for members in sorted((m for m in groups.values() if len(m) >= 2), key=lambda m: m[0]):
-            gno += 1
-            positions = sorted(members)
-            pos_scores = [(rows[p]["score"], rows[p]["filter_score"]) for p in positions]
-            moved = sorted((dict(rows[p]) for p in positions), key=self._newest_key, reverse=True)
-            for p, r, (sc, fs) in zip(positions, moved, pos_scores):
-                r["score"] = sc
-                r["filter_score"] = fs
-                r["_version_group"] = gno
-                out[p] = r
-        return out
-
-    # The ranking values of a row: they stay with the position when rows are merged or moved.
-    _RANK_KEYS = ("score", "filter_score", "_base", "_cos", "_bm25", "_version_group")
-
-    def _collapse_identical(self, rows):
-        """§3.14 step 6: one row per identical content, at the highest position. The ranking values stay
-        with that position; every other value comes from the newest record (timestamp_epoch, then id)."""
-        by_content = {}
-        for r in rows:
-            by_content.setdefault(r.get("content", ""), []).append(r)
-        out, done = [], set()
-        for r in rows:
-            c = r.get("content", "")
-            if c in done:
-                continue
-            done.add(c)
-            group = by_content[c]
-            if len(group) == 1:
-                out.append(r)
-                continue
-            merged = dict(max(group, key=self._newest_key))
-            for k in self._RANK_KEYS:
-                if k in r:
-                    merged[k] = r[k]
-                else:
-                    merged.pop(k, None)
-            out.append(merged)
-        return out
-
-    def search(self, query, limit=None, session_id=None, since=None, until=None, no_model_wait=False):
-        """(normal rows, weak rows, model message or None). Rows: content, score, filter_score, id,
-        session_id, turn_id, timestamp, _doc, chunk_count, _weak."""
-        cfg = self.cfg
-        query = sanitize_surrogates(query if isinstance(query, str) else "")
-        q = query[: int(cfg.get("search_query_max_chars", 2000))]
-        try:
-            limit = int(limit) if limit not in (None, "") else int(cfg.get("search_result_limit", 20))
-        except (TypeError, ValueError):
-            limit = int(cfg.get("search_result_limit", 20))
-        limit = max(1, limit)
-        session_id = sanitize_surrogates(session_id) if isinstance(session_id, str) else ""
-        effective_session = session_id.strip() and session_id or self.default_session
-        k = min(limit * 5, 100)
-        qvec = processor.embed(q, "query", no_wait=no_model_wait)
-        msg = None
-        if qvec is None:
-            msg = processor.model_unavailable_message()
-        vec_rows = self._vector_search(qvec, k, since, until) if qvec is not None else []
-        bm_rows = self._bm25_search(q, k, since, until)
-        cands = {}
-        for r in vec_rows:
-            cands[r["id"]] = dict(r)
-        for r in bm_rows:
-            if r["id"] in cands:
-                cands[r["id"]]["_bm25"] = r["_bm25"]
-            else:
-                cands[r["id"]] = dict(r)
-        max_bm25 = max((abs(r.get("_bm25", 0.0)) for r in bm_rows), default=0.0)
-        thr = float(cfg.get("bm25_min_threshold", 0.1))
-        floor = float(cfg.get("vector_min_cos", 0.83))
-        now = time.time()
-        normal_c, all_c = [], []
-        for cid, r in cands.items():
-            cos_actual = r.get("_cos")
-            kw = processor.keyword_relevance(r.get("_bm25", 0.0), max_bm25, thr) if "_bm25" in r else 0.0
-            in_bm = "_bm25" in r
-            vec_ok = cos_actual is not None and cos_actual >= floor
-            w = dict(r)
-            self._score(w, cos_actual or 0.0, kw, effective_session, now)
-            all_c.append(w)
-            if vec_ok or in_bm:
-                nr = dict(r)
-                self._score(nr, cos_actual if vec_ok else 0.0, kw, effective_session, now)
-                normal_c.append(nr)
-        parent_ids = sorted({r["parent_id"] for r in all_c if r.get("parent_id")})
-        docs = self._fetch_docs(parent_ids) if parent_ids else {}
-        normal_c.sort(key=lambda r: r["score"], reverse=True)
-        normal = self._resolve_parents(normal_c, docs)
-        self._rerank(normal, q)
-        min_score = float(cfg.get("min_score", 0.2))
-        if min_score > 0:
-            normal = [r for r in normal if r["filter_score"] >= min_score]
-        normal.sort(key=lambda r: (r["score"], self._newest_key(r)), reverse=True)
-        normal = self._version_order(normal)
-        ratio = float(cfg.get("relative_min_score_ratio", 0.6))
-        if ratio > 0 and normal:
-            top = max(r["filter_score"] for r in normal)
-            normal = [r for r in normal if r.get("_version_group") or r["filter_score"] >= top * ratio]
-        normal = self._collapse_identical(normal)                 # step 6
-        normal = normal[:limit]
-        min_results = int(cfg.get("min_results", 3))
-        weak = []
-        need = min(min_results, limit) - len(normal) - len(weak)
-        if need > 0 and min_results > 0 and q.strip():            # step 6
-            shown = normal + weak
-            taken = {r["id"] for r in shown}
-            contents = {r.get("content", "") for r in shown}
-            all_c.sort(key=lambda r: r["filter_score"], reverse=True)
-            pool = self._resolve_parents(all_c, docs)
-            self._rerank(pool, q)
-            pool = [r for r in pool if r["filter_score"] >= 1e-6 and r["id"] not in taken]
-            bonus = processor.related_term_bonus(q, shown, pool, float(cfg.get("weak_related_bonus", 0.025) or 0))
-            pool.sort(key=lambda r: (r["filter_score"] + bonus.get(r["id"], 0.0), self._newest_key(r)), reverse=True)
-            added = 0
-            for r in pool:
-                if added >= need:
-                    break
-                if r["id"] in taken or r.get("content", "") in contents:
-                    continue
-                taken.add(r["id"])
-                contents.add(r.get("content", ""))
-                r["_weak"] = True
-                weak.append(r)
-                added += 1
-        return normal, weak, msg
-
-    # ── list / recall (§4.3, §5 (4)) ─────────────────────────────────────
-
-    def list_memories(self, limit=20):
-        owner = self.cfg.get("owner_id")
-        c = self._require()
-        singles = []
-        offset = 0
-        page = 200
-        while len(singles) < limit:
-            q = (Query("*").sort_by("timestamp_epoch", asc=False)
-                 .return_fields("content", "timestamp", "timestamp_epoch", "owner_id", "parent_id", "turn_id")
-                 .paging(offset, page).dialect(2))
-            res = c.ft(INDEX_NAME).search(q)
-            if not res.docs:
-                break
-            for doc in res.docs:
-                if _s(getattr(doc, "owner_id", "")) != owner or _s(getattr(doc, "parent_id", "")):
-                    continue
-                singles.append({"id": _doc_bare_id(doc.id), "content": _s(doc.content),
-                                "timestamp": _s(doc.timestamp), "turn_id": _s(getattr(doc, "turn_id", "")),
-                                "tag": ""})
-                if len(singles) >= limit:
-                    break
-            offset += page
-            if offset >= int(res.total or 0):
-                break
-        docs = []
-        for key in c.scan_iter(match=DOC_PREFIX + "*", count=1000):
-            vals = c.hmget(key, ["owner_id", "content", "timestamp", "chunk_count", "turn_id"])
-            if _s(vals[0]) != owner:
-                continue
-            docs.append({"id": _s(key)[len(DOC_PREFIX):], "content": _s(vals[1]), "timestamp": _s(vals[2]),
-                         "turn_id": _s(vals[4]), "tag": f"[doc×{int(_f(vals[3], 0))}]", "_doc": True})
-        rows = singles + docs
-        rows.sort(key=lambda r: r["timestamp"], reverse=True)
-        return rows[:limit]
-
-    def _all_records(self):
-        """Every record of the owner: (key, fields) for mem:* (not mem:sha:*) and doc:*."""
-        owner = self.cfg.get("owner_id")
-        c = self._require()
-        out = []
-        for pattern in (MEM_PREFIX + "*", DOC_PREFIX + "*"):
-            keys = [k for k in c.scan_iter(match=pattern, count=1000) if not _s(k).startswith(SHA_PREFIX)]
-            if not keys:
-                continue
-            pipe = c.pipeline(transaction=False)
-            for k in keys:
-                pipe.hmget(k, ["owner_id", "content", "timestamp", "timestamp_epoch", "turn_id", "parent_id",
-                               "session_id", "chunk_count", "chunk_ids"])
-            for k, vals in zip(keys, pipe.execute()):
-                if _s(vals[0]) != owner:
-                    continue
-                key = _s(k)
-                out.append((key, {"content": _s(vals[1]), "timestamp": _s(vals[2]),
-                                  "timestamp_epoch": _f(vals[3], 0.0), "turn_id": _s(vals[4]),
-                                  "parent_id": _s(vals[5]), "session_id": _s(vals[6]),
-                                  "chunk_count": int(_f(vals[7], 0)), "chunk_ids": _s(vals[8]).split()}))
-        return out
-
-    def recall_thread(self, turn_id, before=2, after=2, session_id=None):
-        """Rows of the turn plus `before` / `after` rows of the same session (§4.3.1). A list of rows; [] when
-        nothing matches; {"status": "ambiguous", ...} when the turn_id is in several sessions and no
-        session_id was given."""
-        recs = self._all_records()
-        doc_ids = {k[len(DOC_PREFIX):] for k, _ in recs if k.startswith(DOC_PREFIX)}
-        entries = []
-        for key, f in recs:
-            if key.startswith(DOC_PREFIX):
-                entries.append({"id": key[len(DOC_PREFIX):], "tag": f"[doc×{f['chunk_count']}]", **f})
-            else:
-                if f["parent_id"] and f["parent_id"] in doc_ids:
-                    continue
-                entries.append({"id": key[len(MEM_PREFIX):], "tag": "", **f})
-        session_id = session_id.strip() if isinstance(session_id, str) else ""
-        targets = [e for e in entries if e["turn_id"] == turn_id and (not session_id or e["session_id"] == session_id)]
-        if not targets:
-            return []
-        sessions = sorted({e["session_id"] for e in targets})
-        if len(sessions) > 1:
-            return {"status": "ambiguous", "turn_id": turn_id, "session_ids": sessions,
-                    "reason": "this turn_id is in several sessions; call recall_thread again with one of "
-                              "session_ids as session_id"}
-        session = sessions[0]
-        entries = [e for e in entries if e["session_id"] == session]
-        entries.sort(key=lambda e: (e["timestamp_epoch"], e["id"]))
-        idx = [i for i, e in enumerate(entries) if e["turn_id"] == turn_id]
-        lo = max(0, idx[0] - max(0, int(before)))
-        hi = min(len(entries), idx[-1] + max(0, int(after)) + 1)
-        out = []
-        for e in entries[lo:hi]:
-            e = dict(e)
-            e["_target"] = e["turn_id"] == turn_id
-            out.append(e)
-        return out
-
-    # ── delete (§3.5, §3.11, §4.3) ───────────────────────────────────────
-
-    def _delete_single(self, pipe_or_client, rec_id, content, turn_id):
-        gkeys = single_guard_candidates(content, turn_id)
-        self._script("delguard", _DEL_WITH_GUARD)(keys=[MEM_PREFIX + rec_id, *gkeys], args=[rec_id],
-                                                 client=pipe_or_client)
-
-    def _doc_chunk_ids(self, pid, fields):
-        ids = fields.get("chunk_ids") or []
-        if ids:
-            return ids
-        c = self._require()
-        found = []
-        try:
-            q = Query(f"@parent_id:{{{pid}}}").return_fields("parent_id").paging(0, 10000).dialect(2)
-            res = c.ft(INDEX_NAME).search(q)
-            found = [_doc_bare_id(d.id) for d in res.docs]
-        except redis.ResponseError:
-            found = []
-        if not found:
-            for k in c.scan_iter(match=MEM_PREFIX + "*", count=1000):
-                ks = _s(k)
-                if ks.startswith(SHA_PREFIX):
-                    continue
-                try:
-                    if _s(c.hget(k, "parent_id")) == pid:
-                        found.append(ks[len(MEM_PREFIX):])
-                except redis.ResponseError:
-                    continue
+    def _parents(self, ids: set) -> dict:
+        ids = sorted(ids)
+        if not ids:
+            return {}
+        pipe = self.client.pipeline(transaction=False)
+        for parent_id in ids:
+            pipe.hgetall(DOC_PREFIX + parent_id)
+        found = {}
+        for parent_id, raw in zip(ids, pipe.execute()):
+            if raw:
+                found[parent_id] = {_s(k): _s(v) for k, v in raw.items()}
         return found
 
-    def delete_memory(self, mem_id):
-        c = self._require()
-        owner = self.cfg.get("owner_id")
-        raw = mem_id if isinstance(mem_id, str) else ""
-        bare = raw.strip()
-        if bare.startswith(DOC_PREFIX):
-            bare = bare[len(DOC_PREFIX):]
-        elif bare.startswith(MEM_PREFIX):
-            bare = bare[len(MEM_PREFIX):]
-        if not bare or bare.startswith(DOC_PREFIX) or bare.startswith(MEM_PREFIX):
-            return {"status": "not_found", "id": bare}
-        vals = c.hmget(DOC_PREFIX + bare, ["owner_id", "content", "turn_id", "chunk_ids"])
-        if vals[0] is not None or vals[1] is not None:
-            if _s(vals[0]) != owner:
-                return {"status": "not_found", "id": bare}
-            chunk_ids = self._doc_chunk_ids(bare, {"chunk_ids": _s(vals[3]).split()})
-            gkeys = doc_guard_candidates(_s(vals[1]), _s(vals[2]))
-            pipe = c.pipeline(transaction=True)
-            pipe.delete(DOC_PREFIX + bare)
-            for cid in chunk_ids:
-                pipe.delete(MEM_PREFIX + cid)
-            self._script("delguardonly", _DEL_GUARD_IF_OWNED)(keys=gkeys, args=[bare], client=pipe)
-            pipe.execute()
-            return {"status": "deleted", "id": bare, "chunks_deleted": len(chunk_ids)}
-        vals = c.hmget(MEM_PREFIX + bare, ["owner_id", "content", "turn_id", "parent_id"])
-        if vals[0] is None and vals[1] is None:
-            return {"status": "not_found", "id": bare}
-        if _s(vals[0]) != owner:
-            return {"status": "not_found", "id": bare}
-        if _s(vals[3]):
-            c.delete(MEM_PREFIX + bare)
-        else:
-            self._delete_single(c, bare, _s(vals[1]), _s(vals[2]))
-        return {"status": "deleted", "id": bare}
+    def _rank(self, candidates: list, parents: dict, query: str, session: str, lexical=None) -> list:
+        """Score chunk rows, fold them into their parent documents, rerank."""
+        cfg = self.cfg
+        now = time.time()
+        for row in candidates:
+            decay = processor.time_decay(row["timestamp_epoch"], cfg["half_life_days"], now)
+            local = processor.b_local(row["importance"])
+            match = cfg["b_session_match"] if session and row["session_id"] == session else cfg["b_session_mismatch"]
+            row["score"] = processor.final_score(row["cos_sim"], row["keyword_relevance"], decay, local, match)
+            row["filter_score"] = processor.base_score(row["cos_sim"], row["keyword_relevance"]) * local
+        candidates.sort(key=lambda r: (r["score"], r["timestamp_epoch"], r["id"]), reverse=True)
 
-    def delete_by_session(self, session_id):
-        if not isinstance(session_id, str) or not session_id.strip():
-            return {"status": "error", "reason": "session_id required"}
-        c = self._require()
-        recs = self._all_records()
-        docs = {k[len(DOC_PREFIX):]: f for k, f in recs if k.startswith(DOC_PREFIX) and f["session_id"] == session_id}
-        doc_chunks = set()
-        for pid, f in docs.items():
-            doc_chunks.update(self._doc_chunk_ids(pid, f))
-        singles = []
-        orphan_chunks = []
-        for k, f in recs:
-            if not k.startswith(MEM_PREFIX):
+        results = []
+        by_parent = {}
+        for row in candidates:
+            parent_id = row["parent_id"]
+            if parent_id and parent_id in by_parent:
+                hits = by_parent[parent_id]["_hit_texts"]
+                if len(hits) < DOC_HIT_CHUNKS:
+                    hits.append(row["content"])
                 continue
-            rid = k[len(MEM_PREFIX):]
-            if rid in doc_chunks:
-                continue
-            if f["session_id"] != session_id:
-                continue
-            if f["parent_id"]:
-                orphan_chunks.append(rid)
+            parent = parents.get(parent_id) if parent_id else None
+            if parent is not None:
+                row = dict(row)
+                row.update({
+                    "_chunk_id": row["id"], "_doc": True, "_hit_texts": [row["content"]],
+                    "id": parent_id, "content": parent.get("content", ""),
+                    "chunk_count": int(_float(parent.get("chunk_count"))),
+                    "chunk_ids": parent.get("chunk_ids", "").split(),
+                    "turn_id": parent.get("turn_id", ""),
+                    "session_id": parent.get("session_id", row["session_id"]),
+                    "agent_name": parent.get("agent_name", row["agent_name"]),
+                    "timestamp": parent.get("timestamp", row["timestamp"]),
+                    "timestamp_epoch": _float(parent.get("timestamp_epoch"), row["timestamp_epoch"]),
+                })
+                by_parent[parent_id] = row
+            results.append(row)
+
+        if cfg["lexical_rerank_enabled"]:
+            # lexical = (query tokens, query phrase, {content: (tokens, lowered)}), shared by the
+            # two _rank calls of one search so that each text is split into words only once.
+            query_tokens, phrase, texts = lexical or (*processor.lexical_query(query), {})
+            for row in results:
+                parts = texts.get(row["content"])
+                if parts is None and query_tokens:
+                    parts = texts[row["content"]] = processor.lexical_content(row["content"])
+                bonus = processor.lexical_bonus_from(
+                    query_tokens, phrase, *(parts or (set(), "")), cfg["rerank_weight"],
+                    cfg["rerank_phrase_weight"])
+                row["score"] += bonus
+                row["filter_score"] += bonus
+        results.sort(key=lambda r: (r["score"], r["timestamp_epoch"], r["id"]), reverse=True)
+        return results
+
+    def _version_order(self, rows: list) -> list:
+        cfg = self.cfg
+        if not cfg["version_order_enabled"] or len(rows) < 2:
+            return rows
+        pipe = self.client.pipeline(transaction=False)
+        wanted = []
+        for index, row in enumerate(rows):
+            if row.get("_doc"):
+                if not row.get("chunk_ids"):
+                    continue
+                key = MEM_PREFIX + row["chunk_ids"][0]
             else:
-                singles.append((rid, f))
-        if not docs and not singles and not orphan_chunks:
+                key = MEM_PREFIX + row["id"]
+            pipe.hmget(key, "content", "embedding")
+            wanted.append(index)
+        vectors = {}
+        for index, (text, blob) in zip(wanted, pipe.execute() if wanted else []):
+            if blob is None or text is None or len(_s(text)) < cfg["version_min_chars"]:
+                continue
+            vector = array.array("f")
+            vector.frombytes(blob[: len(blob) - len(blob) % 4])
+            vectors[index] = vector
+
+        group = {i: i for i in vectors}
+
+        def root(i):
+            while group[i] != i:
+                group[i] = group[group[i]]
+                i = group[i]
+            return i
+
+        order = sorted(vectors)
+        for position, i in enumerate(order):
+            for j in order[position + 1:]:
+                if root(i) != root(j) and sum(a * b for a, b in zip(vectors[i], vectors[j])) >= cfg["version_sim_threshold"] - 1e-6:
+                    group[root(j)] = root(i)
+
+        members = {}
+        for i in order:
+            members.setdefault(root(i), []).append(i)
+        rows = list(rows)
+        number = 0
+        for positions in members.values():
+            if len(positions) < 2:
+                continue
+            number += 1
+            scores = [(rows[p]["score"], rows[p]["filter_score"]) for p in positions]
+            newest = sorted((rows[p] for p in positions),
+                            key=lambda r: (r["timestamp_epoch"], r["id"]), reverse=True)
+            for position, row, (score, filter_score) in zip(positions, newest, scores):
+                row["score"], row["filter_score"], row["_version_group"] = score, filter_score, number
+                rows[position] = row
+        return rows
+
+    def search(self, query, limit=None, session_id=None, since=None, until=None):
+        """(normal rows, weak rows, notice about vectors or None). Writes nothing."""
+        cfg = self.cfg
+        query = processor.sanitize_surrogates(query or "")[: cfg["search_query_max_chars"]]
+        session = processor.sanitize_surrogates(session_id) if session_id else self.default_session
+        limit = cfg["search_result_limit"] if limit is None else max(1, int(limit))
+        k = min(limit * 5, 100)
+        time_filter = self._time_filter(since, until)
+
+        message = None
+        vector = processor.embed(query, "query", cfg["embedding_model"])
+        if vector is None:
+            message = processor.model_notice(cfg["embedding_model"])
+        vector_rows = self._vector_search(vector, k, time_filter) if vector is not None else []
+        keyword_rows = self._bm25_search(query, k, time_filter)
+        max_bm25 = max((abs(r["bm25"]) for r in keyword_rows), default=0.0)
+
+        # Every candidate with its real cosine: the source of the weak matches.
+        everything = {}
+        for row in vector_rows:
+            everything[row["id"]] = dict(row, cos_sim=row["cos"], keyword_relevance=0.0)
+        keyword_ids = {}
+        for row in keyword_rows:
+            relevance = processor.keyword_relevance(row["bm25"], max_bm25, cfg["bm25_min_threshold"])
+            keyword_ids[row["id"]] = relevance
+            if row["id"] not in everything:
+                everything[row["id"]] = dict(row, cos_sim=0.0, keyword_relevance=relevance)
+            else:
+                everything[row["id"]]["keyword_relevance"] = relevance
+
+        floor = cfg["vector_min_cos"]
+        passing = {r["id"] for r in vector_rows if r["cos"] >= floor}
+        candidates = []
+        for record_id, row in everything.items():
+            if record_id in passing:
+                candidates.append(dict(row))
+            elif record_id in keyword_ids:
+                candidates.append(dict(row, cos_sim=0.0))
+
+        parents = self._parents({r["parent_id"] for r in everything.values() if r["parent_id"]})
+        lexical = (*processor.lexical_query(query), {}) if cfg["lexical_rerank_enabled"] else None
+        ranked = self._rank(candidates, parents, query, session, lexical)
+        ranked = [r for r in ranked if r["filter_score"] >= cfg["min_score"]]
+        ranked = self._version_order(ranked)
+        ratio = cfg["relative_min_score_ratio"]
+        if ratio > 0 and ranked:
+            cut = max(r["filter_score"] for r in ranked) * ratio
+            ranked = [r for r in ranked if r["filter_score"] >= cut or "_version_group" in r]
+        shown = collapse_identical(ranked)
+        # Check every row, not only the first `limit`: a row moved to the weak matches leaves its
+        # place to the next row that holds the answer.
+        grounded, ungrounded = self._grounding_split(query, shown)
+        normal = grounded[:limit]
+        cutoff = {r["id"] for r in shown[:limit]}
+        ungrounded = [r for r in ungrounded if r["id"] in cutoff]
+
+        weak = [dict(r, _weak=True) for r in ungrounded]
+        wanted = min(cfg["min_results"], limit)
+        if len(normal) + len(weak) < wanted and query.strip():
+            pool = self._rank([dict(r) for r in everything.values()], parents, query, session, lexical)
+            weak += self._weak_matches(query, normal + ungrounded, pool, wanted - len(normal) - len(weak))
+        return normal, weak, message
+
+    def _grounding_split(self, query: str, rows: list):
+        """(rows that contain what a short fact question asks about, the others).
+
+        Spec §3.14 step 5b: a row that is only about the same topic ("猫の名前は
+        モカ" for "猫の誕生日は？") moves to the weak matches. A row whose cosine is
+        well above the floor stays (a paraphrase that uses other words).
+        """
+        if not self.cfg.get("grounding_check_enabled", True) or not rows:
+            return rows, []
+        terms = processor.asked_terms(query)
+        if not terms:
+            return rows, []
+        strong = self.cfg["vector_min_cos"] + processor.GROUNDING_COS_MARGIN
+        kept, moved = [], []
+        for row in rows:
+            if row.get("cos_sim", 0.0) >= strong or processor.is_grounded(terms, row["content"], query):
+                kept.append(row)
+            else:
+                moved.append(row)
+        return kept, moved
+
+    def _weak_matches(self, query: str, normal: list, pool: list, count: int) -> list:
+        ids = {r["id"] for r in normal}
+        contents = {r["content"] for r in normal}
+        eligible = [r for r in pool if r["filter_score"] >= 1e-6 and r["id"] not in ids]
+        bonus = self._related_bonus(query, normal, eligible)
+        eligible.sort(key=lambda r: (r["filter_score"] + bonus.get(r["id"], 0.0),
+                                     r["timestamp_epoch"], r["id"]), reverse=True)
+        weak = []
+        for row in eligible:
+            if len(weak) >= count:
+                break
+            if row["id"] in ids or row["content"] in contents:
+                continue
+            ids.add(row["id"])
+            contents.add(row["content"])
+            weak.append(dict(row, _weak=True))
+        return weak
+
+    def _related_bonus(self, query: str, normal: list, eligible: list) -> dict:
+        weight = self.cfg["weak_related_bonus"]
+        if weight <= 0:
+            return {}
+        seeds = {}
+        for row in normal[:3]:
+            if row["turn_id"] and row["turn_id"] not in seeds:
+                seeds[row["turn_id"]] = processor.related_terms(row["content"])
+        if len(seeds) < 2:
+            return {}
+        counts = {}
+        for terms in seeds.values():
+            for term in terms:
+                counts[term] = counts.get(term, 0) + 1
+        related = {t for t, n in counts.items() if n >= 2} - processor.related_terms(query)
+        if not related:
+            return {}
+        rows = {r["id"]: r for r in [*normal, *eligible]}
+        found = {record_id: related & processor.related_terms(r["content"]) for record_id, r in rows.items()}
+        total = len(rows)
+        frequency = {}
+        for terms in found.values():
+            for term in terms:
+                frequency[term] = frequency.get(term, 0) + 1
+        idf = {t: math.log(1 + (total - df + 0.5) / (df + 0.5))
+               for t, df in frequency.items() if df <= total / 4}
+        bonus = {}
+        for row in eligible:
+            values = sorted((idf[t] for t in found.get(row["id"], ()) if t in idf), reverse=True)[:2]
+            if values:
+                bonus[row["id"]] = weight * sum(values)
+        return bonus
+
+    # ── list / recall ────────────────────────────────────────────────────────
+
+    def _scan_hashes(self, prefix: str, fields: tuple):
+        """(bare id, {field: str}) of every hash under prefix (guards skipped)."""
+        batch = []
+
+        def flush():
+            pipe = self.client.pipeline(transaction=False)
+            for key in batch:
+                pipe.hmget(key, *fields)
+            for key, values in zip(batch, pipe.execute(raise_on_error=False)):
+                if isinstance(values, Exception) or all(v is None for v in values):
+                    continue
+                yield _s(key)[len(prefix):], {f: _s(v) for f, v in zip(fields, values)}
+
+        for key in self.client.scan_iter(match=prefix + "*", count=500):
+            if _s(key).startswith(SHA_PREFIX):
+                continue
+            batch.append(key)
+            if len(batch) >= 200:
+                yield from flush()
+                batch = []
+        if batch:
+            yield from flush()
+
+    def list_memories(self, limit: int = 20) -> list:
+        """Independent memories and parent documents, newest first."""
+        owner = self.cfg["owner_id"]
+        singles = []
+        offset = 0
+        fields = ("content", "owner_id", "parent_id", "timestamp")
+        while len(singles) < limit:
+            reply = self._ft_search("*", "SORTBY", "timestamp_epoch", "DESC", "RETURN", len(fields), *fields,
+                                    "LIMIT", offset, PAGE_SIZE, "DIALECT", 2)
+            for i in range(1, len(reply) - 1, 2):
+                row = {k: _s(v) for k, v in _pairs(reply[i + 1]).items()}
+                if row.get("owner_id") == owner and not row.get("parent_id"):
+                    singles.append({"id": _bare(reply[i]), "content": row.get("content", ""),
+                                    "timestamp": row.get("timestamp", ""), "tag": ""})
+            if (len(reply) - 1) // 2 < PAGE_SIZE:
+                break
+            offset += PAGE_SIZE
+        documents = []
+        for doc_id, row in self._scan_hashes(DOC_PREFIX, ("content", "owner_id", "timestamp", "chunk_count")):
+            if row["owner_id"] == owner:
+                documents.append({"id": doc_id, "content": row["content"], "timestamp": row["timestamp"],
+                                  "tag": f"[doc×{row['chunk_count']}]", "_doc": True})
+        merged = singles[:limit] + documents
+        merged.sort(key=lambda r: (r["timestamp"], r["id"]), reverse=True)
+        return merged[:limit]
+
+    def _entries(self) -> list:
+        """Parent documents, independent records and orphaned chunks of this owner."""
+        owner = self.cfg["owner_id"]
+        fields = ("content", "owner_id", "session_id", "turn_id", "timestamp", "timestamp_epoch")
+        entries = []
+        parents = set()
+        for doc_id, row in self._scan_hashes(DOC_PREFIX, fields + ("chunk_count",)):
+            parents.add(doc_id)
+            if row["owner_id"] == owner:
+                entries.append(dict(row, id=doc_id, tag=f"[doc×{row['chunk_count']}]"))
+        for record_id, row in self._scan_hashes(MEM_PREFIX, fields + ("parent_id",)):
+            if row["owner_id"] == owner and (not row["parent_id"] or row["parent_id"] not in parents):
+                entries.append(dict(row, id=record_id, tag=""))
+        entries.sort(key=lambda r: (_float(r["timestamp_epoch"]), r["id"]))
+        return entries
+
+    def recall_thread(self, turn_id: str, before: int = 2, after: int = 2, session_id: str = None):
+        """('ok', rows) / ('not_found', None) / ('ambiguous', [session ids])."""
+        entries = self._entries()
+        targets = [e for e in entries
+                   if e["turn_id"] == turn_id and (not session_id or e["session_id"] == session_id)]
+        if not targets:
+            return "not_found", None
+        sessions = sorted({e["session_id"] for e in targets})
+        if len(sessions) > 1:
+            return "ambiguous", sessions
+        thread = [e for e in entries if e["session_id"] == sessions[0]]
+        marks = [i for i, e in enumerate(thread) if e["turn_id"] == turn_id]
+        window = thread[max(0, marks[0] - before): marks[-1] + after + 1]
+        return "ok", [dict(e, target=e["turn_id"] == turn_id) for e in window]
+
+    # ── delete ───────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _guards(prefix: str, content: str, turn_id: str) -> list:
+        digest = processor.sha1_hex(content)
+        guards = [prefix + digest]
+        if turn_id:
+            guards.append(f"{prefix}{turn_id}:{digest}")
+        return guards
+
+    def _hash(self, key: str) -> dict:
+        try:
+            return {_s(k): v for k, v in self.client.hgetall(key).items()}
+        except redis.ResponseError:
+            return {}
+
+    def _chunks_of(self, parent_id: str, parent: dict) -> list:
+        listed = _s(parent.get("chunk_ids")).split()
+        if listed:
+            return listed
+        escaped = re.sub(r"([^A-Za-z0-9_])", r"\\\1", parent_id)
+        try:
+            reply = self._ft_search(f"@parent_id:{{{escaped}}}", "NOCONTENT", "LIMIT", 0, 10000, "DIALECT", 2)
+            found = [_bare(key) for key in reply[1:]]
+            if found:
+                return found
+        except CONNECTION_ERRORS:
+            raise
+        except redis.RedisError:
+            pass
+        return [i for i, row in self._scan_hashes(MEM_PREFIX, ("parent_id",)) if row["parent_id"] == parent_id]
+
+    def _delete_document(self, parent_id: str, parent: dict) -> int:
+        chunks = self._chunks_of(parent_id, parent)
+        guards = self._guards(DOCSHA_PREFIX, _s(parent.get("content")), _s(parent.get("turn_id")))
+        pipe = self.client.pipeline(transaction=True)
+        for chunk in chunks:
+            pipe.delete(MEM_PREFIX + chunk)
+        pipe.delete(DOC_PREFIX + parent_id)
+        self._script(DEL_GUARD_IF_OWNED)(keys=guards, args=[parent_id], client=pipe)
+        results = pipe.execute()
+        return sum(results[: len(chunks)])
+
+    def _delete_record(self, record_id: str, record: dict) -> None:
+        guards = []
+        if not _s(record.get("parent_id")):
+            guards = self._guards(SHA_PREFIX, _s(record.get("content")), _s(record.get("turn_id")))
+        self._script(DEL_RECORD_AND_GUARDS)(keys=[MEM_PREFIX + record_id, *guards], args=[record_id])
+
+    def delete_memory(self, memory_id: str) -> dict:
+        for prefix in (DOC_PREFIX, MEM_PREFIX):
+            if memory_id.startswith(prefix):
+                memory_id = memory_id[len(prefix):]
+                break
+        owner = self.cfg["owner_id"]
+        parent = self._hash(DOC_PREFIX + memory_id)
+        if parent:
+            if _s(parent.get("owner_id")) == owner:
+                count = self._delete_document(memory_id, parent)
+                return {"status": "deleted", "id": memory_id, "chunks_deleted": count}
+        else:
+            record = self._hash(MEM_PREFIX + memory_id)
+            if record and _s(record.get("owner_id")) == owner:
+                self._delete_record(memory_id, record)
+                return {"status": "deleted", "id": memory_id}
+        return {"status": "not_found", "id": memory_id}
+
+    def delete_by_session(self, session_id: str) -> dict:
+        owner = self.cfg["owner_id"]
+        documents = chunks = singles = 0
+        for doc_id, row in list(self._scan_hashes(DOC_PREFIX, ("owner_id", "session_id"))):
+            if row["owner_id"] == owner and row["session_id"] == session_id:
+                parent = self._hash(DOC_PREFIX + doc_id)
+                if parent:
+                    chunks += self._delete_document(doc_id, parent)
+                    documents += 1
+        fields = ("owner_id", "session_id", "parent_id", "content", "turn_id")
+        for record_id, row in list(self._scan_hashes(MEM_PREFIX, fields)):
+            if row["owner_id"] == owner and row["session_id"] == session_id:
+                self._delete_record(record_id, row)
+                if row["parent_id"]:
+                    chunks += 1
+                else:
+                    singles += 1
+        total = documents + chunks + singles
+        if not total:
             return {"status": "not_found", "session_id": session_id, "deleted": 0}
-        pipe = c.pipeline(transaction=True)
-        for pid, f in docs.items():
-            pipe.delete(DOC_PREFIX + pid)
-            self._script("delguardonly", _DEL_GUARD_IF_OWNED)(keys=doc_guard_candidates(f["content"], f["turn_id"]),
-                                                             args=[pid], client=pipe)
-        for cid in doc_chunks:
-            pipe.delete(MEM_PREFIX + cid)
-        for cid in orphan_chunks:
-            pipe.delete(MEM_PREFIX + cid)
-        for rid, f in singles:
-            self._delete_single(pipe, rid, f["content"], f["turn_id"])
-        pipe.execute()
-        d, ch, s = len(docs), len(doc_chunks) + len(orphan_chunks), len(singles)
-        return {"status": "deleted", "session_id": session_id, "documents_deleted": d, "chunks_deleted": ch,
-                "singles_deleted": s, "deleted": d + ch + s}
+        return {"status": "deleted", "session_id": session_id, "documents_deleted": documents,
+                "chunks_deleted": chunks, "singles_deleted": singles, "deleted": total}
 
-    # ── repair (§3.10) ───────────────────────────────────────────────────
+    # ── repair ───────────────────────────────────────────────────────────────
 
-    def repair(self, no_model_wait=False):
+    def repair(self) -> dict:
         self.ensure_index()
         if not self.index_ready:
-            return {"status": "error", "message": no_search_hint(self.url, self.index_error)}
-        c = self._require()
-        owner = self.cfg.get("owner_id")
-        model = processor.get_model(no_wait=no_model_wait)
+            return {"status": "error", "message": self.hint("no_index")}
+        owner = self.cfg["owner_id"]
         missing = []
-        for k in c.scan_iter(match=MEM_PREFIX + "*", count=1000):
-            ks = _s(k)
-            if ks.startswith(SHA_PREFIX):
-                continue
-            try:
-                vals = c.hmget(k, ["owner_id", "embedding", "content"])
-            except redis.ResponseError:
-                continue
-            if _s(vals[0]) != owner or vals[1]:
-                continue
-            missing.append((ks, _s(vals[2])))
-        result = {"status": "ok", "message": "index ensured", "reembedded": 0, "remaining": len(missing)}
-        if model is None:
-            add_warning(result, "embedding_unavailable", processor.model_unavailable_message())
-            return result
-        batch = missing[:200]
-        reembedded = 0
-        if batch:
-            vecs = processor.embed_many([t for _, t in batch], "passage", no_wait=no_model_wait)
-            if vecs is None:
-                add_warning(result, "embedding_unavailable", processor.model_unavailable_message())
-                return result
-            script = self._script("hset", _HSET_IF_EXISTS)
-            pipe = c.pipeline(transaction=False)
-            for (key, _t), v in zip(batch, vecs):
-                script(keys=[key], args=["embedding", pack_vector(v)], client=pipe)
-            for r in pipe.execute():
-                if int(r or 0) == 1:
-                    reembedded += 1
-        result["reembedded"] = reembedded
-        result["remaining"] = len(missing) - len(batch)
+        keys = [k for k in self.client.scan_iter(match=MEM_PREFIX + "*", count=500)
+                if not _s(k).startswith(SHA_PREFIX)]
+        for start in range(0, len(keys), 200):
+            batch = keys[start:start + 200]
+            pipe = self.client.pipeline(transaction=False)
+            for key in batch:
+                pipe.hmget(key, "owner_id", "content")
+                pipe.hexists(key, "embedding")
+            replies = pipe.execute(raise_on_error=False)
+            for i, key in enumerate(batch):
+                values, has_vector = replies[2 * i], replies[2 * i + 1]
+                if isinstance(values, Exception) or has_vector or _s(values[0]) != owner or values[1] is None:
+                    continue
+                missing.append((key, _s(values[1])))
+
+        reembedded = handled = 0
+        unavailable = False
+        todo = missing[:REPAIR_BATCH]
+        for start in range(0, len(todo), 32):
+            batch = todo[start:start + 32]
+            vectors = processor.embed_many([c for _, c in batch], "passage", self.cfg["embedding_model"])
+            if vectors is None:
+                unavailable = True
+                break
+            for (key, _), vector in zip(batch, vectors):
+                reembedded += int(self._script(HSET_IF_EXISTS)(keys=[key], args=["embedding", vector]))
+                handled += 1
+        if reembedded:
+            self._rebuild_index()
+        result = {"status": "ok", "message": "index ensured", "reembedded": reembedded,
+                  "remaining": len(missing) - handled}
+        if unavailable or processor.model_status():
+            result["warning"] = "embedding_unavailable"
+            result["detail"] = processor.model_notice(self.cfg["embedding_model"])
         return result
 
 
-def add_warning(result: dict, warning: str, detail: str):
-    """Add a warning/detail pair; a second one joins the first (§6: "embedding_unavailable; config_unreadable")."""
-    if not warning:
-        return result
-    if result.get("warning"):
-        parts = result["warning"].split("; ")
-        if warning in parts:
-            return result
-        order = ["embedding_unavailable", "config_unreadable"]
-        items = [(result["warning"], result.get("detail", "")), (warning, detail or "")]
-        items.sort(key=lambda it: order.index(it[0]) if it[0] in order else 99)
-        result["warning"] = "; ".join(i[0] for i in items)
-        result["detail"] = " ".join(i[1] for i in items if i[1])
-    else:
-        result["warning"] = warning
-        if detail:
-            result["detail"] = detail
-    return result
+def collapse_identical(rows: list) -> list:
+    """One row per identical content, at the highest position (spec §3.14 5a).
+
+    The ranking values stay those of that position; everything else comes from
+    the newest record.
+    """
+    order = []
+    groups = {}
+    for row in rows:
+        if row["content"] not in groups:
+            order.append(row["content"])
+            groups[row["content"]] = []
+        groups[row["content"]].append(row)
+    collapsed = []
+    for content in order:
+        group = groups[content]
+        top = group[0]
+        newest = max(group, key=lambda r: (r["timestamp_epoch"], r["id"]))
+        if newest is top:
+            collapsed.append(top)
+            continue
+        merged = {k: v for k, v in newest.items() if k not in _RANKING_KEYS}
+        merged.update({k: top[k] for k in _RANKING_KEYS if k in top})
+        collapsed.append(merged)
+    return collapsed

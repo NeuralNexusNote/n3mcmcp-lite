@@ -55,7 +55,7 @@ also a **regular, installable Python package**:
 project.
 
 The specification ships alongside the code
-([`N3MemoryCore_v2.2.2_MCP_Spec_EN.md`](./N3MemoryCore_v2.2.2_MCP_Spec_EN.md)) . It is what
+([`N3MemoryCore_v2.3.0_MCP_Spec_EN.md`](./N3MemoryCore_v2.3.0_MCP_Spec_EN.md)) . It is what
 the code is generated from, and the reference for people who want to
 *modify* the server without breaking contracts — the
 RediSearch index layout, the hybrid ranking formula, the dedup
@@ -153,7 +153,7 @@ Lite のメインの入れ方は、指示書を AI（Claude Code）に渡して�
 プロジェクトに組み込む、そのまま使う — いずれも問題ありません。**
 
 コードと一緒に指示書
-（[`N3MemoryCore_v2.2.2_MCP_Spec_JP.md`](./N3MemoryCore_v2.2.2_MCP_Spec_JP.md)）を
+（[`N3MemoryCore_v2.3.0_MCP_Spec_JP.md`](./N3MemoryCore_v2.3.0_MCP_Spec_JP.md)）を
 同梱しています。コードを生成する元であり、「**契約を壊さずに改造したい人向けの
 参考資料**」でもあります。RediSearch インデックスの構造、ハイブリッドランキング式、重複
 判定のしきい値、オプション拡張ポイント（クロスエンコーダ・リランカー、

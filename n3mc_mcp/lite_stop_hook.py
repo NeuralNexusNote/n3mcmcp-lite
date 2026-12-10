@@ -1,4 +1,4 @@
-"""Stop hook entry: audit.log first, then `cli --save-claude-turn`, then `cli --stop` (spec §12.1)."""
+"""Stop hook entry: audit.log, then `cli --save-claude-turn` and `cli --stop` (spec §12.1)."""
 import os as _os
 import sys as _sys
 
@@ -15,37 +15,15 @@ if __name__ == "__main__":
     except Exception:  # noqa: BLE001
         pass
 
-for _stream_name in ("stdin", "stdout", "stderr"):
-    _stream = getattr(_sys, _stream_name, None)
-    if _stream is not None and hasattr(_stream, "reconfigure"):
-        try:
-            _stream.reconfigure(encoding="utf-8")
-        except Exception:  # noqa: BLE001
-            pass
+import sys
 
-import sys  # noqa: E402
-import time  # noqa: E402
-
-from n3mc_mcp.lite_hook import CHILD_TIMEOUT, audit_first, read_stdin, run_step  # noqa: E402
-
-HOOK_NAME = "Stop"
+from n3mc_mcp.lite_hook import run_hook
 
 
-def main() -> int:
-    try:
-        raw = read_stdin()
-        audit_first(HOOK_NAME, raw)
-        uvx = ["--uvx"] if "--uvx" in sys.argv[1:] else []
-        deadline = time.monotonic() + CHILD_TIMEOUT
-        run_step(["--save-claude-turn", *uvx], raw, deadline, forward_stdout=False)
-        run_step(["--stop", *uvx], raw, deadline, forward_stdout=False)
-    except Exception as e:  # noqa: BLE001
-        try:
-            print(f"[n3mc-lite] stop hook: {type(e).__name__}: {e}", file=sys.stderr)
-        except Exception:  # noqa: BLE001
-            pass
-    return 0
+def main() -> None:
+    run_hook("Stop", ("--save-claude-turn", "--stop"))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
+    sys.exit(0)

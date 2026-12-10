@@ -7,7 +7,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
-## [2.2.2] — Unreleased
+## [2.3.0] — 2026-12-10
 
 ### Removed
 - **The CPU cross-encoder rerank (specification §3.14, step 5b) and the judgement that gives no normal rows for a
@@ -20,7 +20,35 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   (`lexical_rerank_enabled`) is unchanged. The excerpt of a long parent document still shows the chunks that
   matched, best-scored first (they are now kept in `_hit_texts`).
 
+### Fixed
+- **A reply past its 7 days is no longer saved again because of another turn's Stop line.** When the next
+  message recovers the previous reply from the transcript, the time its 7 days count from was taken from any
+  Stop line of the session that contained the reply's text and was logged after it. A short reply such as `OK`,
+  repeated later in the same session (or contained in a longer reply), gave an 8-day-old reply a new 7 days.
+  Only the session's first Stop line after the reply (the newest one when the transcript has no time) is now
+  used, and only when its text is exactly the reply and it was logged within 60 seconds; otherwise the
+  transcript time is used, so an expired reply stays expired (specification §12.6).
+- **Records repaired with a vector keep their keyword score.** `repair_memory` (run by the hook before each search)
+  adds a vector to records saved while the embedding model was still loading. Writing that field made Redis index
+  the record again, and the replaced entry lowered the record's keyword (BM25) score for good (measured: 3.46 to
+  1.32), so those records were harder to find by their words. After re-embedding at least one record, the repair
+  now rebuilds the search index (the records themselves are not touched) and waits for it, at most 5 seconds,
+  before answering. While the index is rebuilt, a search may briefly miss records.
+
 ### Added
+- **A row that does not contain what a short fact question asks about is shown as a weak match.** For a short
+  question such as "猫の誕生日はいつ？" or "What is the IP address of the staging server?", a row whose text lacks
+  the asked words (here the birthday, or the IP address) moves from the normal rows to "Possibly related", so a
+  record that is only about the same topic is not offered as the answer. A row stays when its cosine is at least
+  `vector_min_cos` + 0.05 (an answer in other words), or when the question and the record are in different
+  languages. Long messages, requests and bare noun phrases are not affected, so the hook's context for ordinary
+  messages is unchanged. The check works on the text only (no model, no download). New setting
+  `grounding_check_enabled` (default `true`; `false` restores the previous behaviour); an existing `config.json`
+  gets the key on the next start. English questions with `who`, `where`, `when`, `how long`, `how often` and
+  `how old` are checked too (`why` is not). A question that asks for a count, a duration, a frequency or a time
+  needs a value of that kind in the row ("ミカンの箱はいくつ？" is not answered by "ミカンの箱は棚にしまった"),
+  and a naming phrase such as "コロという柴犬" answers "犬の名前は？". Every normal row is checked before the
+  results are cut to `limit`, so the next row that holds the answer takes the place of a row moved out.
 - **MCP Registry publication from GitHub Actions.** New workflow
   `.github/workflows/mcp-registry-publish.yml` publishes `server.json` to the MCP
   Registry with GitHub OIDC (no stored token) after "Publish to PyPI" succeeds,

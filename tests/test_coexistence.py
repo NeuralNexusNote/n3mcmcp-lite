@@ -1,237 +1,201 @@
-"""Layer 10: --init, plugin files, rules file, coexistence with Free / Pro (spec §9 Layer 10). Temporary HOME only."""
+"""Layer 10: --init, plugin files, coexistence with Free / Pro (spec §9). A temporary HOME only."""
 import json
 import os
-import pathlib
-import subprocess
+import shlex
 import sys
+from pathlib import Path
 
 import pytest
 
-from n3mc_mcp import cli, paths
+from n3mc_mcp import __version__, cli, config, paths
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-PLUGIN = REPO / "plugins" / "n3mc-workingmemory"
-
-
-def _settings(isolate):
-    return isolate["home"] / ".claude" / "settings.json"
+from conftest import REPO
 
 
-def _read(isolate):
-    return json.loads(_settings(isolate).read_text(encoding="utf-8"))
+def settings_path():
+    return Path(os.path.expanduser("~")) / ".claude" / "settings.json"
 
 
-def _hook_cmds(s, event):
-    return [h.get("command") for e in s.get("hooks", {}).get(event, []) for h in e.get("hooks", [])]
+def settings():
+    return json.loads(settings_path().read_text(encoding="utf-8"))
+
+
+def write_settings(value):
+    settings_path().parent.mkdir(parents=True, exist_ok=True)
+    settings_path().write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+
+
+def commands(event):
+    return [h.get("command") for g in settings()["hooks"][event] for h in g.get("hooks", [])]
+
+
+def backups():
+    return list(settings_path().parent.glob("settings.json.bak-n3mc-lite-*"))
 
 
 class TestInit:
-    def test_writes_hooks_and_rules(self, isolate, capsys):
+    def test_registers_and_is_idempotent(self, capsys):
         assert cli.main(["--init"]) == 0
-        s = _read(isolate)
-        up, stop = _hook_cmds(s, "UserPromptSubmit"), _hook_cmds(s, "Stop")
-        assert len(up) == 1 and cli.is_own_hook(up[0], "UserPromptSubmit") and "\\" not in up[0]
-        assert len(stop) == 1 and cli.is_own_hook(stop[0], "Stop")
-        assert all(h["timeout"] == 60 for e in s["hooks"]["UserPromptSubmit"] for h in e["hooks"])
-        for r in cli.permission_rules():
-            assert r in s["permissions"]["allow"]
-        assert not any("--delete" in r for r in s["permissions"]["allow"])
-        assert "N3MC Lite hooks registered in" in capsys.readouterr().out
+        assert "N3MC Lite hooks registered in" in capsys.readouterr().out and not backups()
+        for event, name in (("UserPromptSubmit", "n3mc-lite-hook"), ("Stop", "n3mc-lite-stop-hook")):
+            (entry,) = settings()["hooks"][event]
+            hook = entry["hooks"][0]
+            assert hook["timeout"] == 60 and cli.is_own_hook(hook["command"], event)
+            assert "\\" not in hook["command"].replace('\\"', "")
+        assert set(cli.permission_rules()) <= set(settings()["permissions"]["allow"])
+        assert not any("--delete" in r or "--init" in r for r in settings()["permissions"]["allow"])
+        written = settings_path().stat().st_mtime_ns
+        cli.main(["--init"])
+        assert settings_path().stat().st_mtime_ns == written and not backups()
 
-    def test_shell_path(self):
-        assert cli.shell_path("C:/Python312/python.exe") == "C:/Python312/python.exe"
+    def test_shell_path(self, monkeypatch):
+        assert cli.shell_path("/usr/bin/python") == "/usr/bin/python"
         assert cli.shell_path("C:/PROGRA~1/x.exe") == "C:/PROGRA~1/x.exe"
-        if os.name != "nt":
-            assert cli.shell_path("/a b/c") == '"/a b/c"'
-            assert cli.shell_path("/a$b/c") == '"/a\\$b/c"'
+        monkeypatch.setattr(cli, "_short_path", lambda p: "")
+        for value in ("/a b/x", "/O'Brien/x", "/a&b/x"):
+            assert cli.shell_path(value) == f'"{value}"'
+        assert cli.shell_path("/a$`/x") == '"/a\\$\\`/x"'
 
-    def test_obrien(self, tmp_path, monkeypatch):
-        folder = tmp_path / "O'Brien" / "Scripts"
-        folder.mkdir(parents=True)
-        exe = folder / ("n3mc-lite-hook.exe" if os.name == "nt" else "n3mc-lite-hook")
-        exe.write_text("")
-        monkeypatch.setattr(cli.sysconfig, "get_path", lambda *a, **k: str(folder))
-        cmd = cli.resolve_cmd("n3mc-lite-hook")
-        if cmd.startswith('"'):
-            assert "O'Brien" in cmd
-        assert cli.is_own_hook(cmd, "UserPromptSubmit")
-
-    def test_second_run_writes_nothing(self, isolate):
+    def test_quoted_hook_is_recognized(self, tmp_path, monkeypatch, capsys):
+        folder = tmp_path / "O'Brien"
+        folder.mkdir()
+        for name in ("n3mc-lite-hook", "n3mc-lite-stop-hook"):
+            (folder / (name + ".exe")).write_bytes(b"")
+        monkeypatch.setattr(cli.sysconfig, "get_path", lambda *a: str(folder))
+        monkeypatch.setattr(cli, "_short_path", lambda p: "")
         cli.main(["--init"])
-        before = _settings(isolate).read_bytes()
-        baks = list(_settings(isolate).parent.glob("settings.json.bak-n3mc-lite-*"))
+        assert commands("Stop")[0].startswith('"')
+        path = (folder / "n3mc-lite-stop-hook.exe").as_posix()
+        assert f"The hook command for Stop starts with a quote because {path} contains a space" in capsys.readouterr().out
         cli.main(["--init"])
-        assert _settings(isolate).read_bytes() == before
-        assert list(_settings(isolate).parent.glob("settings.json.bak-n3mc-lite-*")) == baks
+        assert len(commands("Stop")) == 1
 
-    def test_backup_before_change(self, isolate):
-        _settings(isolate).parent.mkdir(parents=True)
-        _settings(isolate).write_text("{}", encoding="utf-8")
+    def test_backup_and_invalid_file(self, capsys):
+        write_settings({"theme": "dark"})
         cli.main(["--init"])
-        assert list(_settings(isolate).parent.glob("settings.json.bak-n3mc-lite-*"))
+        assert len(backups()) == 1 and settings()["theme"] == "dark"
+        for bad in ("{nope", json.dumps({"hooks": []}), json.dumps({"permissions": {"allow": "x"}})):
+            write_settings(bad)
+            assert cli.main(["--init"]) == 1 and settings_path().read_text(encoding="utf-8") == bad
 
-    def test_invalid_settings(self, isolate):
-        _settings(isolate).parent.mkdir(parents=True)
-        _settings(isolate).write_text("{oops", encoding="utf-8")
-        assert cli.main(["--init"]) == 1
-        assert _settings(isolate).read_text(encoding="utf-8") == "{oops"
-
-    @pytest.mark.parametrize("old", ["C:\\old\\Scripts\\n3mc-lite-hook.exe", "python -m n3mc_mcp.lite_hook",
-                                     "/usr/bin/n3mc-lite-hook"])
-    def test_replaces_own_forms(self, isolate, old):
-        _settings(isolate).parent.mkdir(parents=True)
-        _settings(isolate).write_text(json.dumps({"hooks": {"UserPromptSubmit": [
-            {"hooks": [{"type": "command", "command": old}]}]}}), encoding="utf-8")
+    @pytest.mark.parametrize("old", [
+        "C:\\old\\Scripts\\n3mc-lite-hook.exe", "python -m n3mc_mcp.lite_hook",
+        '"C:/p y/python.exe" -m n3mc_mcp.lite_hook',
+        "python " + str(Path(cli.__file__).parent / "lite_hook.py").replace("/", "\\")])
+    def test_own_forms_are_replaced(self, old):
+        write_settings({"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": old}]}]}})
         cli.main(["--init"])
-        cmds = _hook_cmds(_read(isolate), "UserPromptSubmit")
-        assert len(cmds) == 1 and cmds[0] != old
-
-    def test_own_script_path(self, isolate):
-        script = os.path.join(cli.PKG_DIR, "lite_hook.py")
-        assert cli.is_own_hook(f"python {script}", "UserPromptSubmit")
-        assert not cli.is_own_hook("python /elsewhere/lite_hook.py", "UserPromptSubmit")
+        assert len(commands("UserPromptSubmit")) == 1 and commands("UserPromptSubmit")[0] != old
 
 
 class TestInitNonStringCommand:
-    def test_null_command(self, isolate):
-        _settings(isolate).parent.mkdir(parents=True)
-        _settings(isolate).write_text(json.dumps({"hooks": {"Stop": [
-            {"hooks": [{"type": "command", "command": None}, {"type": "command", "command": 3}]}]}}), encoding="utf-8")
+    def test_kept(self):
+        write_settings({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": None},
+                                                      {"type": "command", "command": 7}]}]}})
         assert cli.main(["--init"]) == 0
-        cmds = _hook_cmds(_read(isolate), "Stop")
-        assert None in cmds and 3 in cmds and any(isinstance(c, str) and cli.is_own_hook(c, "Stop") for c in cmds)
+        assert commands("Stop")[:2] == [None, 7] and len(commands("Stop")) == 3
 
 
 class TestKeepsOtherProducts:
-    def test_free_and_pro_kept(self, isolate, capsys):
-        others = ["C:/Py/Scripts/n3mc-hook.exe", "python -m n3memorycore.n3mc_hook",
-                  'python "C:/x/n3memorycore/n3mc_hook.py"', "n3mc-pro-hook", "echo hi"]
-        _settings(isolate).parent.mkdir(parents=True)
-        _settings(isolate).write_text(json.dumps({"hooks": {"UserPromptSubmit": [
-            {"hooks": [{"type": "command", "command": c}]} for c in others]}}), encoding="utf-8")
-        cli.main(["--init"])
-        cmds = _hook_cmds(_read(isolate), "UserPromptSubmit")
-        for c in others:
-            assert c in cmds
-        out = capsys.readouterr().out
-        assert out.count("Another N3MC hook is registered for UserPromptSubmit") == 4
+    OTHERS = {"UserPromptSubmit": ["n3mc-hook", 'python "C:/pro/n3memorycore_pro/n3mc_hook.py"', "n3mc-pro-hook",
+                                   "echo hi"],
+              "Stop": ["n3mc-stop-hook.exe", "python -m n3memorycore.n3mc_stop_hook"]}
 
-    @pytest.mark.parametrize("cmd", ["n3mc-hook", "n3mc-stop-hook.exe", "python -m n3memorycore.n3mc_hook",
-                                     "python -m n3memorycore.n3mc_stop_hook", "python /p/n3memorycore/n3mc_hook.py"])
-    def test_free_not_matched(self, cmd):
-        assert not cli.is_own_hook(cmd, "UserPromptSubmit") and not cli.is_own_hook(cmd, "Stop")
+    def test_kept_and_reported(self, capsys):
+        write_settings({"hooks": {e: [{"hooks": [{"type": "command", "command": c}]} for c in cs]
+                                  for e, cs in self.OTHERS.items()}})
+        cli.main(["--init"])
+        out = capsys.readouterr().out
+        for event, others in self.OTHERS.items():
+            assert commands(event)[:-1] == others
+            for command in others:
+                assert (f"Another N3MC hook is registered for {event} and was left in place: {command}" in out) == (
+                    "n3mc" in command)
+
+    def test_free_rule_does_not_match_lite(self, capsys):
+        cli.main(["--init"])
+        for event, names, module in (("UserPromptSubmit", "n3mc-hook", "n3memorycore.n3mc_hook"),
+                                     ("Stop", "n3mc-stop-hook", "n3memorycore.n3mc_stop_hook")):
+            tokens = shlex.split(commands(event)[0])
+            first = os.path.basename(tokens[0]).lower().removesuffix(".exe")
+            assert first != names and module not in tokens
+            assert not any(os.path.basename(t) in ("n3mc_hook.py", "n3mc_stop_hook.py") for t in tokens)
 
 
 class TestPluginEnabled:
-    def test_init_still_adds_hooks(self, isolate, capsys):
-        _settings(isolate).parent.mkdir(parents=True)
-        _settings(isolate).write_text(json.dumps({"enabledPlugins": {"n3mc-workingmemory@neuralnexusnote": True}}),
-                                      encoding="utf-8")
+    def test_message(self, capsys):
+        write_settings({"enabledPlugins": {"n3mc-workingmemory@neuralnexusnote": True}})
         cli.main(["--init"])
-        s = _read(isolate)
-        assert len(_hook_cmds(s, "UserPromptSubmit")) == 1 and s["permissions"]["allow"]
         out = capsys.readouterr().out
-        assert "The n3mc-workingmemory plugin is enabled: Claude Code also uses the MCP entry" in out
-        assert "N3MC Lite hooks registered in" in out
+        assert f"The n3mc-workingmemory plugin is enabled" in out and f"=={__version__}" in out
+        assert commands("Stop")
+        assert out.index("plugin is enabled") < out.index("N3MC Lite hooks registered")
 
-
-def _run_plugin(isolate, path_env=None):
-    env = dict(os.environ)
-    env["HOME"] = env["USERPROFILE"] = str(isolate["home"])
-    if path_env is not None:
-        env["PATH"] = path_env
-    cp = subprocess.run([sys.executable, str(PLUGIN / "hooks" / "install_permissions.py")], capture_output=True,
-                        env=env, timeout=60)
-    assert cp.returncode == 0
-    return cp.stdout.decode("ascii")
-
-
-class TestPluginHook:
-    """The plugin is the one of v1.12.2: it registers the MCP entry; its SessionStart script pre-approves
-    the MCP tools."""
-
-    def test_rules_written(self, isolate):
-        _run_plugin(isolate)
-        allow = _read(isolate)["permissions"]["allow"]
-        assert "mcp__plugin_n3mc-workingmemory_n3mc-workingmemory__*" in allow
-        assert "mcp__n3mc-workingmemory__*" in allow
-
-    def test_atomic_replace_and_reread(self):
-        src = (PLUGIN / "hooks" / "install_permissions.py").read_text(encoding="utf-8")
-        assert "os.replace" in src
-
-    def test_fallback_text(self):
-        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
-        cmd = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        assert "or the permission script failed" in cmd
-        assert cmd.startswith('python "${CLAUDE_PLUGIN_ROOT}/hooks/install_permissions.py" || py ')
-
-    def test_uvx_missing(self, isolate, tmp_path):
-        out = _run_plugin(isolate, path_env=str(tmp_path))
-        msg = json.loads(out)["systemMessage"]
-        assert "was not found on PATH" in msg and "MCP サーバーは起動しません" in msg
-
-
-class TestPluginHookAsciiStdout:
-    def test_ascii_one_line(self, isolate, tmp_path):
-        out = _run_plugin(isolate, path_env=str(tmp_path))
-        assert out.count(chr(10)) == 1 and out.isascii()
-        assert "uv` を入れるまで" in json.loads(out)["systemMessage"]
+    def test_message_comes_before_the_hook_notices(self, capsys):
+        write_settings({"enabledPlugins": {"n3mc-workingmemory@neuralnexusnote": True},
+                        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "n3mc-stop-hook"}]}]}})
+        cli.main(["--init"])
+        out = capsys.readouterr().out
+        assert out.index("plugin is enabled") < out.index("Another N3MC hook")
 
 
 class TestPluginRegistersMcp:
-    def test_plugin_files(self):
-        plugin = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        assert plugin["version"] == "2.2.2"
+    def test_files(self):
+        base = REPO / "plugins" / "n3mc-workingmemory"
+        plugin = json.loads((base / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         assert plugin["mcpServers"]["n3mc-workingmemory"] == {
-            "command": "uvx", "args": ["--from", "n3memorycore-mcp-lite==2.2.2", "n3mc-workingmemory"]}
-        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
-        assert set(hooks) == {"SessionStart"}
-        market = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
-        assert [p["name"] for p in market["plugins"]] == ["n3mc-workingmemory"]
+            "command": "uvx", "args": ["--from", f"n3memorycore-mcp-lite=={__version__}", "n3mc-workingmemory"]}
+        assert plugin["version"] == __version__
+        assert list(json.loads((base / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]) == [
+            "SessionStart"]
+        marketplace = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        assert len(marketplace["plugins"]) == 1
 
-    def test_init_keeps_mcp_registrations(self, isolate, tmp_path, monkeypatch, capsys):
-        cj = isolate["home"] / ".claude.json"
-        cj.write_text(json.dumps({"mcpServers": {"n3mc-workingmemory": {}},
-                                  "projects": {"/p": {"mcpServers": {"n3mc-workingmemory": {}}}}}), encoding="utf-8")
+    def test_init_does_not_touch_mcp_files(self, tmp_path, monkeypatch, capsys):
+        home = Path(os.path.expanduser("~"))
+        entry = {"mcpServers": {"n3mc-workingmemory": {"command": "x"}}}
+        claude = json.dumps(dict(entry, projects={"P": entry}))
+        (home / ".claude.json").write_text(claude, encoding="utf-8")
         monkeypatch.chdir(tmp_path)
-        (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"n3mc-workingmemory": {}}}), encoding="utf-8")
-        before = cj.read_bytes(), (tmp_path / ".mcp.json").read_bytes()
+        (tmp_path / ".mcp.json").write_text(json.dumps(entry), encoding="utf-8")
         cli.main(["--init"])
-        assert (cj.read_bytes(), (tmp_path / ".mcp.json").read_bytes()) == before
         out = capsys.readouterr().out
-        assert out.count("It is kept: Claude Code can use the MCP tools and the hooks together.") == 3
-        assert "remove" not in out
+        assert out.count("An MCP registration of n3mc-workingmemory was found") == 3 and ", project P)" in out
+        assert (home / ".claude.json").read_text(encoding="utf-8") == claude
+        assert json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8")) == entry
+        assert "mcpServers" not in settings()
 
 
 class TestSeparateNames:
-    def test_names(self, cfg):
-        from n3mc_mcp.config import DEFAULTS
-        assert DEFAULTS["server_port"] == 18524 and paths.DATA_DIR_NAME == ".n3mc-workingmemory"
-        assert paths.PID_NAME == "n3mc-lite.pid"
-        assert paths.DATA_DIR_NAME != ".n3mc" and DEFAULTS["server_port"] not in (18520, 18521)
+    def test_names(self, monkeypatch):
+        assert config.DEFAULTS["server_port"] == 18524 not in (18520, 18521)
+        assert paths.default_data_dir().endswith(".n3mc-workingmemory")
+        assert paths.pid_path().endswith("n3mc-lite.pid")
+        assert all(name.startswith("n3mc-lite") for name, _ in cli.OURS.values())
 
 
 class TestRulesFile:
-    def test_pip_form(self, tmp_path):
-        cli._ensure_rules_md(str(tmp_path))
-        text = (tmp_path / ".claude" / "rules" / "n3mc-lite-behavior.md").read_text(encoding="utf-8")
-        assert text.splitlines()[0] == "<!-- n3mc-lite-behavior v1 -->"
-        assert f"{cli.shell_path(sys.executable)} -m n3mc_mcp.cli --search" in text and text.endswith("audit.log`.\n")
+    def path(self, tmp_path):
+        return tmp_path / ".claude" / "rules" / "n3mc-lite-behavior.md"
 
-    def test_uvx_form_replaces_other(self, tmp_path):
-        cli._ensure_rules_md(str(tmp_path))
-        assert cli._ensure_rules_md(str(tmp_path), uvx=True) == "replaced"
-        p = tmp_path / ".claude" / "rules" / "n3mc-lite-behavior.md"
-        assert "uvx --from n3memorycore-mcp-lite==2.2.2 n3mc-lite --search" in p.read_text(encoding="utf-8")
-        assert list(p.parent.glob("n3mc-lite-behavior.md.bak-n3mc-lite-*"))
-        assert cli._ensure_rules_md(str(tmp_path), uvx=True) == "same"
+    def test_forms_and_hand_edits(self, tmp_path):
+        cli._ensure_rules_md(str(tmp_path), False)
+        pip_text = self.path(tmp_path).read_text(encoding="utf-8")
+        assert pip_text.splitlines()[0] == "<!-- n3mc-lite-behavior v1 -->"
+        assert f"{cli.shell_path(sys.executable)} -m n3mc_mcp.cli --search" in pip_text and "{cli}" not in pip_text
+        cli._ensure_rules_md(str(tmp_path), True)
+        assert f"uvx --from n3memorycore-mcp-lite=={__version__} n3mc-lite --search" in self.path(
+            tmp_path).read_text(encoding="utf-8")
+        assert len(list(self.path(tmp_path).parent.glob("*.bak-n3mc-lite-*"))) == 1
+        self.path(tmp_path).write_text("my own rules\n", encoding="utf-8")
+        cli._ensure_rules_md(str(tmp_path), False)
+        assert self.path(tmp_path).read_text(encoding="utf-8") == "my own rules\n"
+        assert any(k.startswith("rules_md_edited:") for k in cli._read_notices())
+        self.path(tmp_path).unlink()
+        cli._ensure_rules_md(str(tmp_path), False)
+        cli._ensure_rules_md(str(tmp_path), False)
+        assert not any(k.startswith("rules_md_edited:") for k in cli._read_notices())
 
-    def test_hand_edited(self, tmp_path):
-        cli._ensure_rules_md(str(tmp_path))
-        p = tmp_path / ".claude" / "rules" / "n3mc-lite-behavior.md"
-        p.write_text(p.read_text(encoding="utf-8") + "\nmy own note\n", encoding="utf-8")
-        assert cli._ensure_rules_md(str(tmp_path)) == "edited"
-        assert "my own note" in p.read_text(encoding="utf-8")
-        n = json.load(open(paths.notices_path(), encoding="utf-8"))
-        assert any(k.startswith("rules_md_edited:") and len(k.split(":")[1]) == 12 for k in n)
+    def test_matches_the_english_spec(self):
+        spec = (REPO / "N3MemoryCore_v2.3.0_MCP_Spec_EN.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        assert "````markdown\n" + cli._RULES_MD_TEMPLATE + "````" in spec

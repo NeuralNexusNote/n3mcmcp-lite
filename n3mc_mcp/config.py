@@ -1,17 +1,21 @@
-"""config.json: load, validate, create exclusively, fill, migrate (spec §6, §7); code_version (§3.15);
-the Redis location texts (§3.9, §3.15)."""
-import hashlib
+"""config.json: defaults, validation, exclusive creation (spec §6, §7).
+
+Also the pieces about redis_url that both the server and the light clients
+need (no redis import here).
+"""
 import json
 import math
 import os
-import shutil
 import sys
 import tempfile
+import threading
 import time
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from . import paths
+
+ID_KEYS = ("owner_id", "local_id")
 
 DEFAULTS = {
     "redis_url": "redis://localhost:6379/0",
@@ -31,6 +35,7 @@ DEFAULTS = {
     "chunk_threshold": 400,
     "chunk_overlap": 100,
     "lexical_rerank_enabled": True,
+    "grounding_check_enabled": True,
     "rerank_weight": 0.3,
     "rerank_phrase_weight": 0.2,
     "b_session_match": 1.0,
@@ -43,138 +48,130 @@ DEFAULTS = {
     "context_max_chars": 9500,
 }
 
-ID_KEYS = ("owner_id", "local_id")
-
-# key -> (kind, low, high, low_inclusive); kind "int" = JSON integer, "num" = any number
+# key -> (integers only, minimum, maximum, minimum is exclusive)
 _RANGES = {
-    "ttl_seconds": ("int", 1, None, True),
-    "search_result_limit": ("int", 1, None, True),
-    "search_query_max_chars": ("int", 1, None, True),
-    "embedding_dim": ("int", 1, None, True),
-    "chunk_threshold": ("int", 50, None, True),
-    "version_min_chars": ("int", 0, None, True),
-    "min_results": ("int", 0, None, True),
-    "half_life_days": ("num", 0, None, False),
-    "bm25_min_threshold": ("num", 0, None, True),
-    "rerank_weight": ("num", 0, None, True),
-    "rerank_phrase_weight": ("num", 0, None, True),
-    "min_score": ("num", 0, 1, True),
-    "weak_related_bonus": ("num", 0, 1, True),
-    "vector_min_cos": ("num", 0, 1, True),
-    "relative_min_score_ratio": ("num", 0, 1, True),
-    "version_sim_threshold": ("num", 0, 1, True),
-    "b_session_match": ("num", 0, 1, True),
-    "b_session_mismatch": ("num", 0, 1, True),
-    "server_port": ("int", 1, 65535, True),
-    "context_max_chars": ("int", 2000, 10000, True),
+    "ttl_seconds": (True, 1, None, False),
+    "search_result_limit": (True, 1, None, False),
+    "search_query_max_chars": (True, 1, None, False),
+    "embedding_dim": (True, 1, None, False),
+    "chunk_threshold": (True, 50, None, False),
+    "chunk_overlap": (True, 0, None, False),
+    "version_min_chars": (True, 0, None, False),
+    "min_results": (True, 0, None, False),
+    "half_life_days": (False, 0, None, True),
+    "bm25_min_threshold": (False, 0, None, False),
+    "rerank_weight": (False, 0, None, False),
+    "rerank_phrase_weight": (False, 0, None, False),
+    "min_score": (False, 0, 1, False),
+    "vector_min_cos": (False, 0, 1, False),
+    "relative_min_score_ratio": (False, 0, 1, False),
+    "version_sim_threshold": (False, 0, 1, False),
+    "b_session_match": (False, 0, 1, False),
+    "b_session_mismatch": (False, 0, 1, False),
+    "weak_related_bonus": (False, 0, 1, False),
+    "server_port": (True, 1, 65535, False),
+    "context_max_chars": (True, 2000, 10000, False),
 }
 
-# Keys of earlier versions that are read and ignored (§6).
-IGNORED_KEYS = ("dedup_threshold", "context_char_limit", "ttl_refresh_on_search", "ttl_refresh_top_k",
-                "access_count_enabled", "access_count_weight", "access_count_max_boost")
-
-
-def _is_number(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+_NOTICE_LOCK = threading.Lock()
 
 
 def config_value_ok(key, value, chunk_threshold=None) -> bool:
-    """Type and range check of one config key (§6). Keys without a default are not checked."""
     if key not in DEFAULTS:
         return True
     default = DEFAULTS[key]
-    if key == "chunk_overlap":
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            return False
-        thr = chunk_threshold if chunk_threshold is not None else DEFAULTS["chunk_threshold"]
-        return value < thr
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, str):
         return isinstance(value, str)
-    rng = _RANGES.get(key)
-    if rng is None:
-        return _is_number(value)
-    kind, low, high, low_incl = rng
-    if kind == "int":
-        if not isinstance(value, int) or isinstance(value, bool):
-            return False
-    else:
-        if not _is_number(value) or (isinstance(value, float) and not math.isfinite(value)):
-            return False
-    if low is not None and (value < low if low_incl else value <= low):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    integer, low, high, exclusive = _RANGES[key]
+    if integer and not isinstance(value, int):
+        return False
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
+    if value < low or (exclusive and value == low):
         return False
     if high is not None and value > high:
+        return False
+    if key == "chunk_overlap" and chunk_threshold is not None and value >= chunk_threshold:
         return False
     return True
 
 
-# ── Reading and writing the file ─────────────────────────────────────────────
+# ── notices of this process ──────────────────────────────────────────────────
 
-def _read_bytes(path):
-    """Read a file; on Windows retry a PermissionError every 0.05 s for up to 1 s."""
-    deadline = time.monotonic() + 1.0
-    while True:
-        try:
-            with open(path, "rb") as f:
-                return f.read()
-        except PermissionError:
-            if os.name != "nt" or time.monotonic() > deadline:
-                raise
-            time.sleep(0.05)
-
-
-def _replace(tmp, path):
-    deadline = time.monotonic() + 1.0
-    while True:
-        try:
-            os.replace(tmp, path)
+def add_notice(cfg: dict, message: str) -> None:
+    with _NOTICE_LOCK:
+        notices = cfg.setdefault("_notices", [])
+        if message in notices:
             return
+        notices.append(message)
+    print(f"[n3mc-lite] {message}", file=sys.stderr)
+
+
+def take_notices(cfg: dict) -> list:
+    """Notices not shown yet; each is shown once per process."""
+    with _NOTICE_LOCK:
+        shown = cfg.setdefault("_shown_notices", set())
+        fresh = [m for m in cfg.get("_notices", []) if m not in shown]
+        shown.update(fresh)
+    return fresh
+
+
+# ── file access ──────────────────────────────────────────────────────────────
+
+def _retry_permission(func):
+    """Windows: another process or a virus scanner may hold the file for a moment."""
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            return func()
         except PermissionError:
-            if os.name != "nt" or time.monotonic() > deadline:
+            if os.name != "nt" or time.monotonic() >= deadline:
                 raise
             time.sleep(0.05)
+
+
+def read_bytes(path: str) -> bytes:
+    def read():
+        with open(path, "rb") as f:
+            return f.read()
+
+    return _retry_permission(read)
+
+
+def parse_config_bytes(raw: bytes) -> dict:
+    data = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError("the top level is not a JSON object")
+    return data
 
 
 def _dump(data: dict) -> bytes:
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _write_tmp(folder, data: bytes) -> str:
-    fd, tmp = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=folder)
+def _temp_file(folder: str, data: bytes) -> str:
+    fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=folder)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
     return tmp
 
 
-def atomic_write(path, data: bytes):
-    """Update: write a temporary file in the same folder, then os.replace."""
-    folder = os.path.dirname(path) or "."
+def create_exclusive(path: str, data: bytes) -> bool:
+    """Create path with data unless it exists. False = another process won."""
+    folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
-    tmp = _write_tmp(folder, data)
-    try:
-        _replace(tmp, path)
-    except Exception:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def create_exclusive(path, data: bytes) -> bool:
-    """Create path only if it does not exist (temporary file + os.link, else open "x").
-    Returns False when another process created it first."""
-    folder = os.path.dirname(path) or "."
-    os.makedirs(folder, exist_ok=True)
-    tmp = _write_tmp(folder, data)
+    tmp = _temp_file(folder, data)
     try:
         try:
             os.link(tmp, path)
             return True
         except FileExistsError:
             return False
-        except (OSError, NotImplementedError, AttributeError):
+        except OSError:
             try:
                 with open(path, "xb") as f:
                     f.write(data)
@@ -188,286 +185,234 @@ def create_exclusive(path, data: bytes) -> bool:
             pass
 
 
-def _parse(data: bytes):
-    """(dict, None) or (None, reason)."""
+def replace_file(path: str, data: bytes) -> None:
+    tmp = _temp_file(os.path.dirname(path), data)
     try:
-        obj = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as e:
-        return None, f"{type(e).__name__}: {e}"
-    if not isinstance(obj, dict):
-        return None, "the top level is not a JSON object"
-    return obj, None
+        _retry_permission(lambda: os.replace(tmp, path))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
-def _new_ids():
-    return {"owner_id": str(uuid.uuid4()), "local_id": str(uuid.uuid4())}
+def _migrate_legacy(path: str) -> None:
+    if os.environ.get("N3MC_DATA_DIR") or os.path.exists(path):
+        return
+    try:
+        legacy = paths.legacy_config_path()
+        if not os.path.isfile(legacy):
+            return
+        if create_exclusive(path, read_bytes(legacy)):
+            print(f"[n3mc-lite] config.json was copied from {legacy} to {path}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[n3mc-lite] could not migrate the old config.json: {exc}", file=sys.stderr)
 
 
-def _lock_path(path):
-    return path + ".lock"
+def _read_after_race(path: str):
+    """The file another process is creating: wait until it parses (at most 2 s)."""
+    deadline = time.monotonic() + 2.0
+    while True:
+        try:
+            raw = read_bytes(path)
+            return raw, parse_config_bytes(raw)
+        except (OSError, ValueError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
 
 
-def _acquire_lock(path) -> bool:
-    lock = _lock_path(path)
+def _lock_config(path: str):
+    lock = path + ".lock"
     deadline = time.monotonic() + 10.0
     while True:
         try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-            return True
+            with open(lock, "x"):
+                return lock
         except FileExistsError:
             try:
-                if time.time() - os.path.getmtime(lock) > 10.0:
+                if time.time() - os.path.getmtime(lock) > 10:
                     os.remove(lock)
                     continue
             except OSError:
                 pass
-            if time.monotonic() > deadline:
-                return False
-            time.sleep(0.05)
         except OSError:
-            return False
+            if os.name != "nt":
+                return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.05)
 
 
-def _release_lock(path):
-    try:
-        os.remove(_lock_path(path))
-    except OSError:
-        pass
-
-
-def _migrate_legacy(path, notices):
-    """Copy the 1.6.x config (platformdirs) to the new folder, byte for byte, once (§7)."""
-    if os.environ.get("N3MC_DATA_DIR", "").strip():
-        return
-    legacy = paths.legacy_config_path()
-    if not legacy or not os.path.isfile(legacy):
-        return
-    try:
-        data = _read_bytes(legacy)
-    except OSError:
-        return
-    if create_exclusive(path, data):
-        print(f"[n3mc-lite] copied the settings from {legacy} to {path} (the old file was kept)",
-              file=sys.stderr)
-
-
-def _create_new(path):
-    """Create the missing file with defaults and new ids; if another process wins, read its file."""
-    data = dict(_new_ids())
-    data.update(DEFAULTS)
-    raw = _dump(data)
-    if create_exclusive(path, raw):
-        return raw
-    deadline = time.monotonic() + 2.0
-    while True:
-        try:
-            raw = _read_bytes(path)
-            obj, _err = _parse(raw)
-            if obj is not None or time.monotonic() > deadline:
-                return raw
-        except OSError:
-            if time.monotonic() > deadline:
-                raise
-        time.sleep(0.1)
-
-
-def _fill_ids(path, notices):
-    """Add the missing owner_id / local_id under config.json.lock (§6). Returns (obj, raw)."""
-    got = _acquire_lock(path)
-    try:
-        raw = _read_bytes(path)
-        obj, err = _parse(raw)
-        if obj is None:
-            return None, raw
-        if all(isinstance(obj.get(k), str) and obj.get(k) for k in ID_KEYS):
-            return obj, raw
-        ids = _new_ids()
-        for k in ID_KEYS:
-            if not (isinstance(obj.get(k), str) and obj.get(k)):
-                obj[k] = ids[k]
-        new_raw = _dump(obj)
-        try:
-            atomic_write(path, new_raw)
-            return obj, new_raw
-        except OSError as e:
-            notices.append(f"config_unreadable: {path} could not be updated ({type(e).__name__}: {e}); "
-                           "this run uses temporary ids.")
-            return obj, raw
-    finally:
-        if got:
-            _release_lock(path)
-
-
-def load_config(path=None) -> dict:
-    """Load config.json (§6). The returned dict holds the effective values, plus:
-    _notices (list of "key: message" strings), _config_path, _config_bytes (the bytes used, for
-    code_version), _config_unreadable (bool)."""
-    path = path or paths.config_path()
-    notices = []
-    unreadable = False
-    try:
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    except OSError:
-        pass
-    if not os.path.exists(path):
-        _migrate_legacy(path, notices)
-    raw = None
-    obj = None
-    if not os.path.exists(path):
-        try:
-            raw = _create_new(path)
-        except OSError as e:
-            notices.append(f"config_unreadable: {path} could not be created ({type(e).__name__}: {e}); "
-                           "the defaults and temporary ids are used.")
-            unreadable = True
-    if raw is None and not unreadable:
-        try:
-            raw = _read_bytes(path)
-        except OSError as e:
-            notices.append(f"config_unreadable: {path} could not be read ({type(e).__name__}: {e}); "
-                           "the defaults and a temporary owner_id are used, and the file was not changed.")
-            unreadable = True
-    if raw is not None and not unreadable:
-        obj, err = _parse(raw)
-        if obj is None:
-            notices.append(f"config_unreadable: {path} could not be read ({err}); the defaults and a "
-                           "temporary owner_id are used, and the file was not changed. Fix the file.")
-            unreadable = True
-    cfg = {}
-    if unreadable:
-        cfg.update(DEFAULTS)
-        cfg.update(_new_ids())
-    else:
-        missing_ids = not all(isinstance(obj.get(k), str) and obj.get(k) for k in ID_KEYS)
-        if missing_ids:
-            filled, raw2 = _fill_ids(path, notices)
-            if filled is not None:
-                obj, raw = filled, raw2
-        bad = []
-        for key, default in DEFAULTS.items():
-            if key == "chunk_overlap":
-                continue
-            if key in obj:
-                if config_value_ok(key, obj[key]):
-                    cfg[key] = obj[key]
-                else:
-                    bad.append(key)
-                    cfg[key] = default
+def _check(data: dict):
+    """The usable values of a parsed file, and the keys that were rejected."""
+    values = dict(DEFAULTS)
+    bad = []
+    for key, value in data.items():
+        if key in DEFAULTS and key != "chunk_overlap":
+            if config_value_ok(key, value):
+                values[key] = value
             else:
-                cfg[key] = default
-        thr = cfg["chunk_threshold"]
-        if "chunk_overlap" in obj:
-            if config_value_ok("chunk_overlap", obj["chunk_overlap"], chunk_threshold=thr):
-                cfg["chunk_overlap"] = obj["chunk_overlap"]
-            else:
-                bad.append("chunk_overlap")
-                cfg["chunk_overlap"] = DEFAULTS["chunk_overlap"] if DEFAULTS["chunk_overlap"] < thr else thr // 4
+                bad.append(key)
+    threshold = values["chunk_threshold"]
+    overlap = DEFAULTS["chunk_overlap"]
+    if "chunk_overlap" in data:
+        if config_value_ok("chunk_overlap", data["chunk_overlap"], threshold):
+            overlap = data["chunk_overlap"]
         else:
-            cfg["chunk_overlap"] = DEFAULTS["chunk_overlap"] if DEFAULTS["chunk_overlap"] < thr else thr // 4
-        for k in ID_KEYS:
-            cfg[k] = obj.get(k) if isinstance(obj.get(k), str) and obj.get(k) else str(uuid.uuid4())
-        if bad:
-            notices.append(f"config_type: {path}: {', '.join(bad)} had the wrong type or a value out of "
-                           "range and was ignored (the default is used). Fix the value in the file.")
-        missing = [k for k in DEFAULTS if k not in obj]
-        if missing:
-            fill = dict(obj)
-            for k in missing:
-                fill[k] = cfg[k]
-            new_raw = _dump(fill)
+            bad.append("chunk_overlap")
+    if overlap >= threshold:
+        overlap = threshold // 4
+    values["chunk_overlap"] = overlap
+    return values, bad
+
+
+def _fill_missing(path: str, raw: bytes, data: dict, bad: list):
+    """Write the missing fields back. Returns the (bytes, dict) now in the file."""
+    need_ids = any(not data.get(k) for k in ID_KEYS)
+    need_defaults = any(k not in data for k in DEFAULTS)
+    if not need_ids and (not need_defaults or bad):
+        # A file with a mistyped value is left as the user wrote it.
+        return raw, data
+
+    lock = _lock_config(path) if need_ids else None
+    try:
+        if need_ids:
+            raw = read_bytes(path)
+            data = parse_config_bytes(raw)
+        merged = dict(data)
+        for key in ID_KEYS:
+            if not merged.get(key):
+                merged[key] = str(uuid.uuid4())
+        values, bad = _check(merged)
+        if not bad:
+            for key in DEFAULTS:
+                if key not in merged:
+                    merged[key] = values[key]
+        if merged == data:
+            return raw, data
+        new_raw = _dump(merged)
+        try:
+            replace_file(path, new_raw)
+        except OSError as exc:
+            print(f"[n3mc-lite] could not update {path}: {exc}", file=sys.stderr)
+            return raw, merged
+        return new_raw, merged
+    finally:
+        if lock:
             try:
-                atomic_write(path, new_raw)
-                raw = new_raw
-            except OSError as e:
-                print(f"[n3mc-lite] could not update {path}: {type(e).__name__}: {e}", file=sys.stderr)
-    env_url = os.environ.get("N3MC_REDIS_URL", "").strip()
+                os.remove(lock)
+            except OSError:
+                pass
+
+
+def load_config() -> dict:
+    """Read (or create) config.json. Never overwrites a file it cannot read."""
+    path = paths.config_path()
+    _migrate_legacy(path)
+    raw = None
+    data = None
+    problem = None
+    try:
+        if not os.path.exists(path):
+            fresh = {key: str(uuid.uuid4()) for key in ID_KEYS}
+            fresh.update(DEFAULTS)
+            new_raw = _dump(fresh)
+            if create_exclusive(path, new_raw):
+                raw, data = new_raw, fresh
+            else:
+                raw, data = _read_after_race(path)
+        else:
+            raw = read_bytes(path)
+            data = parse_config_bytes(raw)
+    except (OSError, ValueError) as exc:
+        problem = exc
+
+    notices = []
+    if data is None:
+        cfg = dict(DEFAULTS)
+        cfg.update({key: str(uuid.uuid4()) for key in ID_KEYS})
+        cfg["_unreadable"] = True
+        notices.append(
+            f"config_unreadable: {path} could not be read ({problem}), so the default settings and a "
+            "temporary owner_id are used. The file was not changed; fix it."
+        )
+    else:
+        values, bad = _check(data)
+        try:
+            raw, data = _fill_missing(path, raw, data, bad)
+            values, bad = _check(data)
+        except (OSError, ValueError) as exc:
+            print(f"[n3mc-lite] could not complete {path}: {exc}", file=sys.stderr)
+        cfg = dict(data)
+        cfg.update(values)
+        for key in ID_KEYS:
+            if not isinstance(cfg.get(key), str) or not cfg.get(key):
+                cfg[key] = str(uuid.uuid4())
+        cfg["_unreadable"] = False
+        for key in bad:
+            notices.append(
+                f"config_type: \"{key}\" in {path} has the wrong type or is out of range "
+                f"({data.get(key)!r}), so it was ignored and the default is used."
+            )
+
+    env_url = os.environ.get("N3MC_REDIS_URL")
     if env_url:
         cfg["redis_url"] = env_url
-    cfg["_notices"] = notices
-    cfg["_config_path"] = path
-    cfg["_config_bytes"] = raw if (raw is not None) else None
-    cfg["_config_unreadable"] = unreadable
-    for n in notices:
-        print(f"[n3mc-lite] {n}", file=sys.stderr)
+    cfg["_path"] = path
+    cfg["_raw"] = raw
+    cfg["_notices"] = []
+    cfg["_shown_notices"] = set()
+    for message in notices:
+        add_notice(cfg, message)
     return cfg
 
 
-def public_config(cfg: dict) -> dict:
-    return {k: v for k, v in cfg.items() if not k.startswith("_")}
+# ── redis_url helpers ────────────────────────────────────────────────────────
+
+def _url_parts(url: str):
+    parts = urlsplit(url)
+    if parts.scheme == "unix":
+        return parts.path, None, parts
+    host = parts.hostname or "localhost"
+    port = parts.port or 6379  # raises ValueError for a non-numeric port
+    return host, port, parts
 
 
-# ── code_version (§3.15) ─────────────────────────────────────────────────────
-
-CODE_FILES = ("app.py", "tools.py", "tooldefs.py", "instructions.py", "context.py", "database.py",
-              "processor.py", "config.py", "paths.py", "cli.py")
-
-
-def _config_part(config_bytes) -> bytes:
-    if config_bytes is None:
-        return b""
-    obj, _err = _parse(config_bytes)
-    if obj is not None:
-        return json.dumps(obj, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return config_bytes
-
-
-def compute_code_version(config_bytes) -> str:
-    h = hashlib.sha256()
-    pkg = os.path.dirname(os.path.abspath(__file__))
-    for name in CODE_FILES:
-        try:
-            with open(os.path.join(pkg, name), "rb") as f:
-                h.update(f.read())
-        except OSError:
-            pass
-    h.update(_config_part(config_bytes))
-    return h.hexdigest()[:16]
-
-
-def current_config_bytes(path=None):
-    path = path or paths.config_path()
+def hostport(url: str) -> str:
     try:
-        return _read_bytes(path)
-    except OSError:
-        return None
+        host, port, _ = _url_parts(url)
+        return host if port is None else f"{host}:{port}"
+    except (ValueError, TypeError, AttributeError):
+        return "<unparseable redis_url>"
 
 
-# ── The Redis location, without user name and password ──────────────────────
-
-UNPARSEABLE = "<unparseable redis_url>"
-
-
-def redis_display(url) -> str:
-    """host:port/db of a redis URL, or <unparseable redis_url> (never any part of the input)."""
+def redis_db(url: str) -> int:
     try:
-        p = urlparse(str(url))
-        host = p.hostname or "localhost"
-        port = p.port or 6379
-        db = (p.path or "/0").lstrip("/") or "0"
-        int(db)
-        return f"{host}:{port}/{db}"
-    except Exception:  # noqa: BLE001
-        return UNPARSEABLE
+        parts = urlsplit(url)
+        for pair in parts.query.split("&"):
+            if pair.startswith("db="):
+                return int(pair[3:])
+        if parts.scheme != "unix" and parts.path.strip("/"):
+            return int(parts.path.strip("/"))
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return 0
 
 
-def hostport(url) -> str:
-    try:
-        p = urlparse(str(url))
-        return f"{p.hostname or 'localhost'}:{p.port or 6379}"
-    except Exception:  # noqa: BLE001
-        return UNPARSEABLE
+def redis_display(url: str) -> str:
+    """host:port/db without user or password; never echoes an unparseable input."""
+    shown = hostport(url)
+    if shown == "<unparseable redis_url>":
+        return shown
+    return f"{shown}/{redis_db(url)}"
 
 
-DOCKER_RUN = "docker run -d --name redis-stack -p 127.0.0.1:6379:6379 redis/redis-stack-server:latest"
-
-
-def backend_hint(url) -> str:
-    return (f"Redis Stack is not reachable at {hostport(url)}. If Docker itself is not running, start "
-            f"Docker (Docker Desktop) first. Then run: docker start redis-stack (first time: {DOCKER_RUN}). "
-            "The memory server reconnects automatically — no restart needed; just retry.")
-
-
-def no_search_hint(url, reason) -> str:
-    return (f"The Redis at {hostport(url)} does not provide RediSearch (FT.CREATE failed: {reason}). "
-            f"N3MC Lite needs Redis Stack, not plain Redis: {DOCKER_RUN}")
+def backend_hint(redis_url: str) -> str:
+    return (
+        f"Redis Stack is not reachable at {hostport(redis_url)}. If Docker itself is not running, start "
+        "Docker (Docker Desktop) first. Then run: docker start redis-stack (first time: docker run -d "
+        "--name redis-stack -p 127.0.0.1:6379:6379 redis/redis-stack-server:latest). The memory server "
+        "reconnects automatically — no restart needed; just retry."
+    )

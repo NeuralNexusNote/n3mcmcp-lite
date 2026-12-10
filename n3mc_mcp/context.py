@@ -1,162 +1,132 @@
-"""The search result text, the `# Recalled Memory Context` block, and its size limit (spec §3.14, §3.17, §12.7)."""
-import re
-from datetime import datetime, timezone
+"""The search text, the `# Recalled Memory Context` block and the size limit (spec §3.14, §3.17, §12.7)."""
+from datetime import datetime
 
-from .processor import purify
+from . import processor
 
 TITLE = "# Recalled Memory Context"
-SOURCE_LINE = "Source: N3MC Lite (7-day working memory)"
-NO_MEMORIES = "_No memories found._"
-VERSION_LINE = ("_If several versions of the same content appear, the one with the newest `saved` time is "
-                "the current one._")
-WEAK_HEADING = "#### Possibly related (weak matches — may be unrelated)"
-CUT_LINE = "_(cut here to keep this block within the context limit.)_"
-HIT_SEP = "\n\n---\n\n"
+SOURCE = "Source: N3MC Lite (7-day working memory)"
 NOTICE_PREFIX = "> ⚠️ N3MC notice: "
-EXCERPT_GAP = "[…]"
-_CHUNK_LABEL = re.compile(r"^\[(?:user|claude)(?: \d+/\d+)?\] ")
-
-
-def omitted_line(n: int) -> str:
-    return f"_({n} lower-ranked match(es) omitted to keep this block within the context limit.)_"
+VERSION_LINE = "_If several versions of the same content appear, the one with the newest `saved` time is the current one._"
+WEAK_HEADING = "#### Possibly related (weak matches — may be unrelated)"
+EMPTY = "_No memories found._"
+CUT_LINE = "_(cut here to keep this block within the context limit.)_"
+SEPARATOR = "\n\n---\n\n"
+EMPTY_BLOCK = f"{TITLE}\n{SOURCE}\n\n{EMPTY}\n"
 
 
 def context_size(text: str) -> int:
-    """UTF-16 code units, plus one more for every line feed (§3.17)."""
-    units = sum(2 if ord(c) > 0xFFFF else 1 for c in text)
-    return units + text.count("\n")
+    """UTF-16 code units, with every newline counted twice."""
+    return len(text.encode("utf-16-le", "replace")) // 2 + text.count("\n")
 
 
-def fits(text: str, max_chars) -> bool:
-    return max_chars is None or context_size(text) + 2 <= max_chars
+def fits(text: str, max_chars: int) -> bool:
+    return context_size(text) + 2 <= max_chars
 
 
-def fmt_saved(ts) -> str:
-    """The stored UTC time in the server's local time, with its offset: 2026-11-13 10:34 (UTC+0900)."""
+def head_for(query: str) -> str:
+    shown = query.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return f"{TITLE}\n{SOURCE}\nSearch query: {shown}\n\n"
+
+
+def fmt_saved(row: dict) -> str:
     try:
-        s = str(ts)
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        local = dt.astimezone()
-        return local.strftime("%Y-%m-%d %H:%M") + " (UTC" + local.strftime("%z") + ")"
-    except Exception:  # noqa: BLE001
-        return str(ts)
+        local = datetime.fromtimestamp(float(row["timestamp_epoch"])).astimezone()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return "unknown"
+    return f"{local:%Y-%m-%d %H:%M} (UTC{local:%z})"
 
 
-def excerpt_note(row: dict) -> str:
-    n = len(purify(row.get("content", "")))
-    how = (f"recall_thread / --recall-thread {row['turn_id']}" if row.get("turn_id")
-           else "the CLI --search with the same keywords (not limited)")
-    return (f"_(Excerpt of this {n:,}-character document: the part(s) that matched this search, best first. "
-            f"The rest is left out to keep this block within the context limit. Full text: {how}.)_")
-
-
-def _excerpt_texts(row: dict) -> list:
-    """The matched chunks of a parent row (best first), without the role label the save put on each
-    chunk: the label is not part of the saved text."""
-    out = []
-    for t in row.get("_hit_texts") or []:
-        t = _CHUNK_LABEL.sub("", purify(t), count=1).strip()
-        if t and t not in out:
-            out.append(t)
-    return out
-
-
-def render_hit(row: dict, excerpt: bool = False) -> str:
+def header(row: dict) -> str:
     tag = f"[doc×{row.get('chunk_count', 0)}] " if row.get("_doc") else ""
     turn = f" turn={row['turn_id']}" if row.get("turn_id") else ""
-    head = f"### {tag}[{row['id']}]{turn} score={float(row.get('score', 0.0)):.3f} saved={fmt_saved(row.get('timestamp'))}"
-    if excerpt and row.get("_doc"):
-        parts = _excerpt_texts(row)
-        if parts:
-            body = "\n".join(f"{EXCERPT_GAP} {p} {EXCERPT_GAP}" for p in parts)
-            return head + "\n" + excerpt_note(row) + "\n" + body
-    return head + "\n" + purify(row.get("content", ""))
+    return f"### {tag}[{row['id']}]{turn} score={row.get('score', 0.0):.3f} saved={fmt_saved(row)}"
 
 
-def _shorter(full: list, rows: list) -> list:
-    """Each hit as an excerpt where that is shorter than its full text (§3.17 step 2)."""
-    out = []
-    for text, row in zip(full, rows):
-        ex = render_hit(row, excerpt=True)
-        out.append(ex if context_size(ex) < context_size(text) else text)
-    return out
+def render_row(row: dict) -> str:
+    return f"{header(row)}\n{processor.purify(row['content'])}"
 
 
-def notice_lines(notices) -> list:
-    return [NOTICE_PREFIX + n for n in notices or []]
+def render_excerpt(row: dict) -> str:
+    how = (f"recall_thread / --recall-thread {row['turn_id']}" if row.get("turn_id")
+           else "the CLI --search with the same keywords (not limited)")
+    lines = [header(row), (
+        f"_(Excerpt of this {len(row['content']):,}-character document: the part(s) that matched this "
+        "search, best first. The rest is left out to keep this block within the context limit. "
+        f"Full text: {how}.)_"
+    )]
+    seen = []
+    for chunk in row.get("_hit_texts", []):
+        text = processor.purify(processor.strip_role_prefix(chunk))
+        if text not in seen:
+            seen.append(text)
+            lines.append(f"[…] {text} […]")
+    return "\n".join(lines)
 
 
-def _assemble(head, notices, normal, omitted, weak, tail):
-    parts = list(notice_lines(notices))
-    if normal:
+def _body(notices, normal_texts, weak_texts, omitted: int) -> str:
+    parts = [NOTICE_PREFIX + message for message in notices]
+    if normal_texts:
         parts.append(VERSION_LINE)
-        parts.append(HIT_SEP.join(normal))
+        parts.append(SEPARATOR.join(normal_texts))
         if omitted:
-            parts.append(omitted_line(omitted))
+            parts.append(f"_({omitted} lower-ranked match(es) omitted to keep this block within the context limit.)_")
     else:
-        parts.append(NO_MEMORIES)
-    if weak:
-        parts.append(WEAK_HEADING + "\n\n" + HIT_SEP.join(weak))
-    return head + "\n\n".join(parts) + tail
-
-
-def render_search(normal_rows, weak_rows, notices=(), head="", tail="", max_chars=None) -> str:
-    """The search text of §3.14 (with head and tail), shrunk to max_chars as §3.17 says."""
-    normal = [render_hit(r) for r in normal_rows]
-    weak = [render_hit(r) for r in weak_rows]
-    out = _assemble(head, notices, normal, 0, weak, tail)
-    if fits(out, max_chars):
-        return out
-    kept = list(normal)
-    omitted = 0
-    while len(kept) > 3:
-        kept.pop()
-        omitted += 1
-        out = _assemble(head, notices, kept, omitted, weak, tail)
-        if fits(out, max_chars):
-            return out
-    # step 2: long parent documents as excerpts of their matched chunks, with every row back
-    normal = _shorter(normal, normal_rows)
-    weak = _shorter(weak, weak_rows)
-    kept = list(normal)
-    omitted = 0
-    out = _assemble(head, notices, kept, omitted, weak, tail)
-    if fits(out, max_chars):
-        return out
-    while len(kept) > 3:
-        kept.pop()
-        omitted += 1
-        out = _assemble(head, notices, kept, omitted, weak, tail)
-        if fits(out, max_chars):
-            return out
-    body = _assemble(head, notices, kept, omitted, weak, "").rstrip()
-    suffix = "\n\n" + CUT_LINE + tail
-    lo, hi = 0, len(body)
-    best = 0
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        if fits(body[:mid].rstrip() + suffix, max_chars):
-            best = mid
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    return body[:best].rstrip() + suffix
-
-
-def hook_head(query: str, max_query_chars: int = 2000) -> str:
-    q = (query or "")[:max_query_chars].replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    return f"{TITLE}\n{SOURCE_LINE}\nSearch query: {q}\n\n"
-
-
-def empty_block() -> str:
-    return f"{TITLE}\n{SOURCE_LINE}\n\n{NO_MEMORIES}"
-
-
-def degraded_block(reason: str, notices=()) -> str:
-    """The fallback output of §12.7 (not limited)."""
-    parts = [f"{TITLE}\n{SOURCE_LINE}"]
-    parts.extend(notice_lines(notices))
-    parts.append(f"_(memory search unavailable: {reason})_")
+        parts.append(EMPTY)
+    if weak_texts:
+        parts.append(WEAK_HEADING)
+        parts.append(SEPARATOR.join(weak_texts))
     return "\n\n".join(parts)
+
+
+def render_search(notices: list, normal: list, weak: list, head: str = "", tail: str = "",
+                  max_chars: int = None) -> str:
+    normal_texts = [render_row(r) for r in normal]
+    weak_texts = [render_row(r) for r in weak]
+
+    def build(texts, weaks, omitted):
+        return head + _body(notices, texts, weaks, omitted) + tail
+
+    output = build(normal_texts, weak_texts, 0)
+    if max_chars is None or fits(output, max_chars):
+        return output
+
+    def trim(texts, weaks):
+        """Drop the lowest-ranked normal rows while more than three remain."""
+        kept = list(texts)
+        out = build(kept, weaks, 0)
+        while not fits(out, max_chars) and len(kept) > 3:
+            kept.pop()
+            out = build(kept, weaks, len(texts) - len(kept))
+        return kept, out
+
+    _, output = trim(normal_texts, weak_texts)
+    if fits(output, max_chars):
+        return output
+
+    def shorten(rows, texts):
+        out = []
+        for row, text in zip(rows, texts):
+            if row.get("_doc") and row.get("_hit_texts"):
+                excerpt = render_excerpt(row)
+                if context_size(excerpt) < context_size(text):
+                    text = excerpt
+            out.append(text)
+        return out
+
+    normal_texts, weak_texts = shorten(normal, normal_texts), shorten(weak, weak_texts)
+    output = build(normal_texts, weak_texts, 0)
+    if fits(output, max_chars):
+        return output
+    _, output = trim(normal_texts, weak_texts)
+    if fits(output, max_chars):
+        return output
+
+    text = (output[: len(output) - len(tail)] if tail else output).rstrip()
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(text[:middle] + "\n\n" + CUT_LINE + tail, max_chars):
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + "\n\n" + CUT_LINE + tail

@@ -1,7 +1,6 @@
-"""Behavioral instructions delivered at initialize (spec §5 (1)). Verbatim; do not paraphrase."""
+"""Behavioral instructions delivered at initialize (spec §5 (1)). Served verbatim."""
 
-INSTRUCTIONS = """\
-N3MemoryCore — Lite (Ephemeral Memory)
+INSTRUCTIONS = r"""N3MemoryCore — Lite (Ephemeral Memory)
 
 This MCP server gives you hybrid-search memory (vector + BM25) backed by
 Redis Stack. It is the free *Lite* build of N3MemoryCore: every entry

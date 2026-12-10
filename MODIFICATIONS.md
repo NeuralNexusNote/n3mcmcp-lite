@@ -6,7 +6,7 @@ how **N3MemoryCore MCP Lite** (`n3mcmcp-lite`, PyPI
 (`n3memorycore-free`). It applies from version 2.0.0 (see
 [CHANGELOG.md](./CHANGELOG.md); the code is
 generated from the specification
-[`N3MemoryCore_v2.2.2_MCP_Spec_EN.md`](./N3MemoryCore_v2.2.2_MCP_Spec_EN.md)).
+[`N3MemoryCore_v2.3.0_MCP_Spec_EN.md`](./N3MemoryCore_v2.3.0_MCP_Spec_EN.md)).
 
 It is written at module / feature granularity, not line by line.
 
