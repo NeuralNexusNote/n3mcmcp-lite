@@ -282,6 +282,108 @@ def related_terms(text: str) -> set:
     return {t for t in terms if not all(0x3040 <= ord(c) <= 0x309F or c == "ー" for c in t)}
 
 
+# ── grounding check (spec §3.14 step 5b) ─────────────────────────────────────
+#
+# A short fact question ("猫の誕生日は？", "What is the IP address of the staging server?")
+# names what it asks about. A record that is only about the same topic does not contain
+# those words; such a row is shown under the weak matches instead of as an answer.
+
+GROUNDING_MAX_CHARS = 40
+GROUNDING_MAX_WORDS = 14
+GROUNDING_COS_MARGIN = 0.05
+
+_JA_INTERROGATIVE = re.compile(r"何|なに|なん|誰|だれ|いつ|どこ|いくら|いくつ|どう|どんな|どれ|どの|どちら")
+_JA_TOPIC = re.compile(r"(?<=[一-鿿々〆ヶァ-ヺーA-Za-z0-9])(?:とは|って|は)")
+_JA_COUNTER = re.compile(r"何\s?([一-鿿々ァ-ヺーA-Za-z]+)")
+_JA_RUN = re.compile(r"[一-鿿々〆ヶ]+|[ァ-ヺー]{2,}|[A-Za-z0-9][A-Za-z0-9._+#=/-]*|[가-힯]+")
+
+_JA_SKIP = frozenset(("何", "誰", "方", "事", "物", "時", "人"))
+
+_EN_STOP = frozenset((
+    "a", "an", "the", "of", "on", "in", "for", "at", "to", "from", "by", "with", "about", "is", "are", "was",
+    "were", "be", "do", "does", "did", "we", "our", "us", "i", "my", "you", "your", "it", "its", "this", "that",
+    "these", "those", "and", "or",
+))
+_EN_NOT_NOUN = frozenset((
+    "do", "does", "did", "you", "we", "i", "should", "can", "could", "would", "will", "shall", "if", "about",
+    "happens", "happened", "else",
+))
+_EN_HEAD = re.compile(
+    r"^(?:what|which)\s+(?:(?:is|are|was|were)\s+)?(?P<np>.+?)"
+    r"(?:\s+(?:do|does|did|is|are|was|were|has|have|can|should|will|would)\s+.*)?$"
+    r"|^how\s+(?:many|much)\s+(?P<np2>.+?)(?:\s+(?:do|does|did|is|are|was|were|has|have|can|will)\s+.*)?$",
+    re.IGNORECASE)
+
+
+def _ja_terms(text: str) -> list:
+    body = text.rstrip("？?!！。. ")
+    question = text.rstrip().endswith(("？", "?", "か"))
+    counters = [m.group(1) for m in _JA_COUNTER.finditer(body)] if question else []
+    topic = _JA_TOPIC.search(body)
+    if topic and (_JA_INTERROGATIVE.search(body, topic.end()) or text.rstrip().endswith(("？", "?"))):
+        phrase = body[: topic.start()]
+    else:
+        # A bare noun phrase ("森下さんの電話番号") is left alone: in a hook it is as often a
+        # request ("README の修正") as a question.
+        phrase = ""
+    terms = [t for t in _JA_RUN.findall(_JA_COUNTER.sub(" ", phrase)) if t not in _JA_SKIP]
+    if not terms and not counters:
+        return []
+    return terms + [c for c in counters if c not in _JA_SKIP]
+
+
+def _en_terms(text: str) -> list:
+    body = re.sub(r"[?!.]+$", "", text.strip())
+    match = _EN_HEAD.match(body)
+    if not match:
+        return []
+    phrase = match.group("np") or match.group("np2") or ""
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9._+#=/-]*", phrase)
+    if not words or words[0].lower() in _EN_NOT_NOUN:
+        return []  # "What do you think …", "What should we …": not a question about a stored fact
+    return [w for w in words if w.lower() not in _EN_STOP]
+
+
+def asked_terms(query: str) -> list:
+    """The words a short fact question asks about, or [] when it is not one (spec §3.14 step 5b)."""
+    text = normalize_text(query or "").strip()
+    if not text or "\n" in text or "。" in text.rstrip("。"):
+        return []
+    if any(_is_cjk(ch) for ch in text):
+        return _ja_terms(text) if len(text) <= GROUNDING_MAX_CHARS else []
+    if len(text.split()) > GROUNDING_MAX_WORDS or re.search(r"[.!?]\s+\S", text):
+        return []  # long or several sentences: a request, not a short fact question
+    return _en_terms(text)
+
+
+def _term_in(term: str, lowered: str) -> bool:
+    term = term.lower()
+    if not term.isascii():
+        return term in lowered
+    # ASCII words match at a word start ("node" finds "nodes", "ip" does not find "ship").
+    stems = [term] + ([term[:-1]] if len(term) > 3 and term.endswith("s") else [])
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(s), lowered) for s in stems)
+
+
+def _cjk_share(text: str) -> float:
+    letters = [ch for ch in text if ch.isalpha()]
+    return sum(_is_cjk(ch) for ch in letters) / len(letters) if letters else 0.0
+
+
+def is_grounded(terms: list, content: str, query: str = "") -> bool:
+    """Every asked word appears in the record (NFKC, case-insensitive).
+
+    Words cannot be compared across languages: an English question against a record
+    written mostly in CJK, or a CJK word against a record with no CJK at all, is not
+    checked (such a row stays).
+    """
+    lowered = normalize_text(strip_role_prefix(content)).lower()
+    if query and not any(_is_cjk(ch) for ch in query) and _cjk_share(lowered) >= 0.3:
+        return True
+    has_cjk = any(_is_cjk(ch) for ch in lowered)
+    return all(_term_in(t, lowered) for t in terms if has_cjk or not any(_is_cjk(ch) for ch in t))
+
+
 # ── time bounds ──────────────────────────────────────────────────────────────
 
 _ISO_RE = re.compile(

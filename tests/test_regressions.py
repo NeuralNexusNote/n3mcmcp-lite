@@ -599,6 +599,27 @@ class TestRepairReembed:
         assert data(call(runner, "repair_memory"))["reembedded"] == 5
         assert db.client.hexists("mem:" + ids[0], "embedding") and db.client.ttl("mem:" + ids[0]) <= 500
 
+    def test_keyword_score_kept(self, db):
+        """Adding `embedding` to indexed records must not lower their BM25 score (§3.10)."""
+        for i in range(5):
+            db.save_memory(f"filler record number {i} about gardens and weather", embed=False)
+        db.save_memory("The vault passphrase is zanzibar kumquat", embed=False)
+
+        def score():
+            return [round(r["bm25"], 6) for r in db._bm25_search("vault passphrase", 10, "")]
+
+        before = score()
+        assert db.repair()["reembedded"] == 6
+        assert score() == before and len(before) == 1
+        normal, _, _ = db.search("vault passphrase")
+        assert normal and "zanzibar" in normal[0]["content"]
+
+    def test_no_rebuild_without_vectors(self, db, monkeypatch):
+        db.save_memory("already has a vector")
+        calls = []
+        monkeypatch.setattr(db, "_rebuild_index", lambda: calls.append(1))
+        assert db.repair()["reembedded"] == 0 and calls == []
+
 
 class TestDeleteOwner:
     def test_other_owner(self, db):

@@ -20,7 +20,24 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   (`lexical_rerank_enabled`) is unchanged. The excerpt of a long parent document still shows the chunks that
   matched, best-scored first (they are now kept in `_hit_texts`).
 
+### Fixed
+- **Records repaired with a vector keep their keyword score.** `repair_memory` (run by the hook before each search)
+  adds a vector to records saved while the embedding model was still loading. Writing that field made Redis index
+  the record again, and the replaced entry lowered the record's keyword (BM25) score for good (measured: 3.46 to
+  1.32), so those records were harder to find by their words. After re-embedding at least one record, the repair
+  now rebuilds the search index (the records themselves are not touched) and waits for it, at most 5 seconds,
+  before answering. While the index is rebuilt, a search may briefly miss records.
+
 ### Added
+- **A row that does not contain what a short fact question asks about is shown as a weak match.** For a short
+  question such as "猫の誕生日はいつ？" or "What is the IP address of the staging server?", a row whose text lacks
+  the asked words (here the birthday, or the IP address) moves from the normal rows to "Possibly related", so a
+  record that is only about the same topic is not offered as the answer. A row stays when its cosine is at least
+  `vector_min_cos` + 0.05 (an answer in other words), or when the question and the record are in different
+  languages. Long messages, requests and bare noun phrases are not affected, so the hook's context for ordinary
+  messages is unchanged. The check works on the text only (no model, no download). New setting
+  `grounding_check_enabled` (default `true`; `false` restores the previous behaviour); an existing `config.json`
+  gets the key on the next start.
 - **MCP Registry publication from GitHub Actions.** New workflow
   `.github/workflows/mcp-registry-publish.yml` publishes `server.json` to the MCP
   Registry with GitHub OIDC (no stored token) after "Publish to PyPI" succeeds,

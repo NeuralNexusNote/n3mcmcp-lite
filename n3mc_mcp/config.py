@@ -35,6 +35,7 @@ DEFAULTS = {
     "chunk_threshold": 400,
     "chunk_overlap": 100,
     "lexical_rerank_enabled": True,
+    "grounding_check_enabled": True,
     "rerank_weight": 0.3,
     "rerank_phrase_weight": 0.2,
     "b_session_match": 1.0,

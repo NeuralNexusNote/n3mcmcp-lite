@@ -286,7 +286,7 @@ n3memorycore-mcp-lite/
 ├── tests/                          # pytest suite (§9)
 │   ├── conftest.py
 │   ├── test_database.py  test_processor.py  test_server.py  test_regressions.py
-│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_shaping.py
+│   └── test_hooks.py  test_api.py  test_cli.py  test_mcp_client.py  test_context_limit.py  test_coexistence.py  test_safe_path.py  test_shaping.py  test_grounding.py
 └── examples/
     └── claude_desktop_config.json  # the desktop registration of §8 (no claude_code_mcp.json: Claude Code uses hooks)
 ```
@@ -757,6 +757,8 @@ Lite 版の `repair_memory` ツールは **冪等な薄い操作**：再度 `ens
 
 **再埋め込み**：モデルが使えない間に保存したエントリ（§3.9 手順 4）には `embedding` フィールドがなく、BM25 でしか見つからない。モデルが使えるとき、`repair_memory` は `mem:*` を `SCAN` し（`mem:sha:*` は飛ばす）、設定の `owner_id` のハッシュで `embedding` のないものを最大 200 件、`embed(content)`（passage プレフィックス）を計算し、そのフィールドを条件付きスクリプト `HSET_IF_EXISTS`（§3.3）で書く — TTL は変えない。`SCAN` から書き込みまでの間に失効したレコードは飛ばし（スクリプトが 0 を返す）、`reembedded` に数えない。ただの `HSET` だと、`embedding` だけを持つ TTL のないハッシュとして作り直してしまう。モデルが使えなければ何も再埋め込みしない。応答は `"message": "index ensured"` のままで、`"warning": "embedding_unavailable"` とモデルの `detail` を加える（§3.9 手順 4）。
 
+**再埋め込みのあとの索引の作り直し**：1 件以上を再埋め込みしたとき（`reembedded` が 1 以上）は、答える前に索引を作り直す：`FT.DROPINDEX n3mc_idx`（`DD` を付けない。レコードは消えない）、続いて `ensure_index()` で `FT.CREATE`。そのあと、`FT.INFO` の `indexing` が 0 になるまで、最大 5 秒（`REINDEX_WAIT_SECONDS`）待つ。既存の索引のベクトルの次元が `embedding_dim` と違うとき（`index_dim_mismatch`、§3.9）は作り直さない（古い次元のベクトルを持つレコードを入れ直さない。どうするかは利用者が決める）。理由：索引に入っているハッシュに `embedding` を書くと、RediSearch はそのハッシュを入れ直し、置き換えられた古い項目が、そのレコードの語の BM25 を下げる（§3.6 と同じ仕組み）。ガベージコレクタは、そうした文書がたまるまで動かない。そのため、モデルの読み込み中にフックが保存した記録は、修復のあとキーワードで見つかりにくくなる（実測：6 件を修復すると 3.46 → 1.32。60 秒待っても、ガベージコレクタを呼んでも、レコードを削除して 1 回の `HSET` で書き直しても戻らず、索引を作り直すと 3.46 に戻る）。作り直している間（ふつうは 1 秒未満）の検索は、まだ読み込んでいないレコードを返さないことがある。フックは修復のすぐあとに検索するので、読み込みが終わるまで待ってから答える。
+
 返却形：成功時 `{"status": "ok", "message": "index ensured", "reembedded": N, "remaining": M}`（`remaining` = この呼び出しのあともベクトルのないエントリの数で、走査しながら数える。0 より大きければもう一度呼ぶ）、失敗時 `{"status": "error", "message": "<詳細>"}`。
 
 これは Pro 版（FTS 句読点移行・vec モデル版移行・未インデックス行修復ループ）からの意図的な簡略化。Lite では最古レコードが高々 7 日なので、移行対象が存在しない。
@@ -976,11 +978,21 @@ KNN の候補をそのまま全部順位付けしてはならない。`multiling
 5. **相対カット** — **`filter_score`** が最も高い `filter_score` × `relative_min_score_ratio`（既定 `0.6`）未満の結果を落とす。ただし `_version_group` の印が付いた行は除く（旧版を新版の隣に残すため）。`0.0` で無効化。手順 4 は各位置の `score` をそのままにして行を動かすが、`filter_score` も同じように位置と一緒に残る。
    - **5a. 完全に同じ content の集約** — content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim` と `keyword_relevance` のもとの値、`_version_group`）はその位置の行のままにし（その位置の行にない値は持たせない）、**それ以外のすべての値**（`id`、`timestamp`、`timestamp_epoch`、`turn_id`、`session_id`、`agent_name`、`parent_id` など）は**新しい記録**（`(timestamp_epoch, id)` が新しい行）から取る。フックの記録は往復ごとに重複を判定する（§3.8）ので、「はい」のような同じ発言は往復ごとに別の記録になり、同じ文が何行も並ぶ。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `turn_id` は古い記録のものになり、表示の出典と、`id` で引いた記録が食い違う。
    - そのあと、普通の行を `limit` 件に切り詰める。
-6. **弱い候補による最低件数の補充** — 手順 5a の後に残った結果が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
+   - **5b. 問われた語の確認**（`grounding_check_enabled`、既定 `true`） — 短い事実の質問に、話題が同じだけで問われたことを含まない行（「猫の誕生日はいつ？」に対する「猫の名前はモカ」）を、答えとして出さない。`limit` で切り詰めたあと、質問から**問われている語**（`asked_terms`、下）を取り出す。空でなければ、普通の行のうち次のどれにも当たらない行を普通の行から外し、手順 6 の弱い候補の先頭に、元の順のまま置く（`_weak` の印を付ける。`score` と `filter_score` は変えない）。`false` ではこの手順を行わない。
+     - 問われている語がすべて行の本文にある。本文は先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、NFKC にして小文字にする。ASCII の語は語の初め（直前が英小文字・数字でない位置）から始まる文字列として探し、4 文字以上で `s` で終わる語は `s` を除いた形でもよい（`nodes` は `three node` に、`node` は `nodes` に当たる。`ip` は `ship` に当たらない）。それ以外の語は部分文字列として探す。
+     - 行の `cos_sim` が `vector_min_cos` + 0.05（既定で 0.88）以上である（別の語で言い換えた答え）。
+     - 語を比べられない：質問に CJK の文字（§3.7 の `_is_cjk`）がなく、本文の文字（`isalpha()` が真の文字）のうち CJK の文字の割合が 0.3 以上（英語の質問と、主に日本語で書いた記録）。また、本文に CJK の文字が 1 つもないときは、CJK の文字を含む語は確かめない（その語はあるものとする）。
+   - **問われている語**（`asked_terms(query)`）：質問を NFKC にして前後の空白を除く。空、改行を含む、または末尾以外に `。` があるときは、語はない（空のリスト）。
+     - **CJK の文字を含む質問**：40 文字を超えれば空。末尾の `？?!！。.` と空白を除いた本文で、漢字（`一`〜`鿿`、`々`・`〆`・`ヶ`）・カタカナ（`ァ`〜`ヺ`、`ー`）・ASCII の英数字の直後にある最初の `とは`・`って`・`は` を**主題の印**とする。主題の印の後ろに疑問の語（`何`・`なに`・`なん`・`誰`・`だれ`・`いつ`・`どこ`・`いくら`・`いくつ`・`どう`・`どんな`・`どれ`・`どの`・`どちら`）があるか、質問が `？` か `?` で終わるときは、主題の印より前の部分から語を取る。それ以外は主題の部分を使わない。語は、漢字の続き、2 文字以上のカタカナの続き、ASCII の英数字で始まり英数字と `._+#=/-` が続くもの、ハングル（`가`〜`힯`）の続きである。質問が `？`・`?`・`か` で終わるときは、本文の `何` のあとに（空白 1 つまでをはさんで）続く漢字・カタカナ・ASCII の英字の続きも語にする（`何泊` の `泊`、`何歳` の `歳`。主題の部分からは、この `何…` を除いてから語を取る）。主題の語、続いて `何` のあとの語の順に並べ、`何`・`誰`・`方`・`事`・`物`・`時`・`人` だけの語は捨てる。名詞だけの句（「森下さんの電話番号」）は語を持たない。フックでは「README の修正」のような依頼と区別できないためである。
+     - **それ以外の質問**：15 語以上、または `.`・`!`・`?` のあとに空白と次の文が続くときは空。末尾の `?!.` を除いた本文が `what` か `which` で始まるとき（`is`・`are`・`was`・`were` が続いてもよい）、そのあとから `do`・`does`・`did`・`is`・`are`・`was`・`were`・`has`・`have`・`can`・`should`・`will`・`would` の語の前までを名詞句とする（なければ末尾まで）。`how many` / `how much` で始まるときは、そのあとから `do`・`does`・`did`・`is`・`are`・`was`・`were`・`has`・`have`・`can`・`will` の語の前までを名詞句とする。大文字と小文字は区別しない。名詞句の語（ASCII の英数字で始まり英数字と `._+#=/-` が続くもの）の最初が `do`・`does`・`did`・`you`・`we`・`i`・`should`・`can`・`could`・`would`・`will`・`shall`・`if`・`about`・`happens`・`happened`・`else` なら空（「What do you think about …」は保存した事実を尋ねていない）。そうでなければ、機能語（`a`・`an`・`the`・`of`・`on`・`in`・`for`・`at`・`to`・`from`・`by`・`with`・`about`・`is`・`are`・`was`・`were`・`be`・`do`・`does`・`did`・`we`・`our`・`us`・`i`・`my`・`you`・`your`・`it`・`its`・`this`・`that`・`these`・`those`・`and`・`or`）を除いた語。`who`・`when`・`where`・`why`・`how long` などの質問は空。
+     - 例：「猫の誕生日はいつ？」→ `猫`・`誕生日`。「北海道で何泊した？」→ `泊`。「N3MC Pro のライセンスは？」→ `N3MC`・`Pro`・`ライセンス`。「What is the IP address of the staging server?」→ `IP`・`address`・`staging`・`server`。「How many nodes does the production API run on?」→ `nodes`。「コミットお願いします」「README の修正」「何回もテストを流して」「What do you think about the logo?」→ 空。
+   - 理由：`multilingual-e5-base` では、同じ対象の別のことを尋ねる質問と、その対象の記録のコサインが、答えのある質問と同じくらい高い（0.83〜0.86）。下限や相対カットでは分けられないので、問われている語が本文にあるかを見る。外した行も弱い候補の先頭に残るので、別の語で答えた記録を外しても、LLM は次の見出しの下で読める。フックの普段の発言（長い文、依頼）には効かない。
+6. **弱い候補による最低件数の補充** — 手順 5b の後に残った普通の行と、手順 5b で弱い候補に回した行の数の合計が `min(min_results, limit)` 件に満たないとき（`limit` は `search_memory` の引数、なければ `search_result_limit`）、**この検索で取得したが手順 2・3・5 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 2 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。BM25 のみの行としての `0.0` ではない）と、`min_score`（手順 3）・相対カット（手順 5）で落ちた結果。手順 2 で落ちて BM25 にもヒットした行は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` と `score` は、普通の行と同じ親ドキュメントの解決（§3.11）と語彙リランクを通して §3.6 の式で計算する。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルのコサイン距離では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の行と同じく効く（弱い候補も同じ事前フィルタ済みのクエリから来る）。
    - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp_epoch, id)` の新しいほうが先）。`score` は `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
    - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 5a の後の普通の行の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。本文と質問は次の規則で語の集合にする（`related_terms`）: 本文の先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、`[code omitted]` を空白にし、`casefold()` する。`\w+` の続きごとに、CJK の文字（`[぀-ヿ㐀-鿿豈-﫿가-힯]`）の続きは 2 文字ずつ重ねて分け（1 文字だけならその 1 文字）、それ以外の部分は 2 文字以上ならそのまま 1 語にする。ひらがな（と `ー`）だけの語は捨てる。種の往復の 2 つ以上に現れ、質問の語に含まれない語を**関連語**とする。手順 5a の後の普通の行と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行（解決後の `id` で重複を除く）について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 5a の後までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。
    - **親ドキュメントごとに 1 行**。すでに結果にある行と合わせて数える：解決先の親ドキュメントがすでに結果にある（または弱い候補としてすでに足した）候補や、同じ独立 `id` の候補、content がすでに結果にある行（足した弱い候補を含む）と完全に同じ候補は飛ばして次を見る（手順 5a と同じ考え方）。
+   - 手順 5b で回した行は、ここで足す行より前に来る。それらはすでに結果にある行として数え（親ドキュメント、`id`、content の重複の判定にも使う）、関連語の加点の種の行（手順 5a の後の普通の行の先頭 3 行）にも含まれる。
    - 合計が `min(min_results, limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける。弱い候補は常に普通の行のすべてより後に来る。
    - 検索は、普通の行にも弱い候補にも何も書かず、どの行の TTL も変えない（§3.3／§3.4／§3.6）。
    - `min_results: 0` ではこの手順を行わない。**空のクエリ、または空白だけのクエリでも行わない**（弱い候補は足さない）：空のクエリでもベクトル検索は空文字列を埋め込んで行を返すので、中身のないクエリに補充しても雑音が増えるだけである。
@@ -1268,7 +1280,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 | `POST` | `/shutdown` | `_stop_stale_server` | `{"root": str}` | `{"status": "ok"}`。`root` がサーバーのものでなければ 403（§3.15） |
 | `POST` | `/buffer` | フック（`--hook-submit`、`--save-claude-turn`） | `{"content": str, "role": "user" \| "claude", "agent_name": str?, "session_id": str?, "turn_id": str?, "no_model_wait": bool?, "written_at": number?}` | `save_memory` の結果の dict（§3.16）、HTTP 200。`no_model_wait: true`（フックは必ず送る）：モデルを待たない（§3.9）。`written_at`：TTL を数え始める時刻（UNIX 秒、§12.6）。Redis に届かない → 503 で `{"status": "error", "saved": false, "reason": "<hint>"}` |
 | `POST` | `/search` | `--hook-submit`、`--search` | `{"query": str, "session_id": str?, "since": str?, "until": str?, "limit": int?, "max_chars": int?, "no_model_wait": bool?}` | `{"text": "<# Recalled Memory Context block>"}`（§12「検索の出力」）。`no_model_wait: true`（`--hook-submit` だけが送り、`--search` は送らない）：モデルを待たない（§3.9）。サーバーはフックと `--search` をこの項目だけで見分け、`max_chars` では見分けない。`max_chars` がある → §3.17 の上限。ない → 上限なし。読めない `since` / `until`、または `since` が `until` より後 → 400 で `{"detail": "<the Error: text of §4.3.1>"}`。Redis に届かない → 503 で `{"detail": "<hint>"}` |
-| `POST` | `/repair` | `--hook-submit` | `{}` | §3.10 の `repair_memory` の結果の dict（1 回の呼び出し：`ensure_index()` と最大 200 のベクトル）。修復は 1 つのサーバーのプロセスで同時に 1 つだけ：動いている間の別の呼び出しは、すぐに `{"status": "ok", "message": "repair already running", "reembedded": 0, "remaining": 0}` を返す。Redis に届かない → 503 で `{"status": "error", "message": "<hint>"}` |
+| `POST` | `/repair` | `--hook-submit` | `{}` | §3.10 の `repair_memory` の結果の dict（1 回の呼び出し：`ensure_index()` と最大 200 のベクトル。再埋め込みがあれば索引を作り直し、読み込みを最大 5 秒待つ）。修復は 1 つのサーバーのプロセスで同時に 1 つだけ：動いている間の別の呼び出しは、すぐに `{"status": "ok", "message": "repair already running", "reembedded": 0, "remaining": 0}` を返す。Redis に届かない → 503 で `{"status": "error", "message": "<hint>"}` |
 | `POST` | `/tools/{name}` | MCP の薄いクライアント（`nudge=1`）、CLI（`nudge=0`） | ツールの引数を 1 つの JSON オブジェクトで（それ以外は `{}` として読む） | `{"text": "<the tool's result text>"}`、常に HTTP 200（エラーは §4.3 / §4.4 と同じく文の中にある）。ハンドラは §4.3 のハンドラで、呼び出しごとの `ensure_connected()` と §3.9 のバックエンドエラーを含む。`search_memory` には §3.17 の大きさの上限が加わる。クエリパラメータ `nudge`（既定 `1`）：`0` なら §5 (2) のリマインダを付けない |
 
 - **ほかのエンドポイントはない。** Free の `/list` は要らない（一覧は `list_memories` ツール）。Free の Pro 専用の `/delete`、`/gc`、`/import` はない（削除は `delete_memory` / `delete_memories_by_session` ツール。レコードは Redis が自分で失効させる）。
@@ -1955,6 +1967,7 @@ _SOFT_BREAKS = (
   "chunk_threshold":          400,
   "chunk_overlap":            100,
   "lexical_rerank_enabled":   true,
+  "grounding_check_enabled":  true,
   "rerank_weight":            0.3,
   "rerank_phrase_weight":     0.2,
   "b_session_match":          1.0,
@@ -1982,6 +1995,7 @@ _SOFT_BREAKS = (
 - `chunk_threshold` / `chunk_overlap` — スライディングウィンドウのサイズとオーバーラップ（既定 400 / 100 文字）。本文長がこの閾値を超えた場合に親ドキュメント＋チャンク化（[§3.11](#311-全文再現親ドキュメントチャンクパターン)）に入る。
 - `access_count_enabled`、`access_count_weight`、`access_count_max_boost`、`ttl_refresh_top_k`、`ttl_refresh_on_search` は設定の項目ではない：検索はレコードに何も書かない（[§3.6](#36-ランキング式)）。今ある `config.json` に残った値は、`config_type` の通知を出さずに無視する（消さなくてよい）。
 - `lexical_rerank_enabled` / `rerank_weight` / `rerank_phrase_weight` — 融合スコア後の軽量語彙リランカー（[§3.6](#36-ランキング式)）。`false` で融合スコアをそのまま使う。
+- `grounding_check_enabled` — 短い事実の質問で、問われている語を本文に持たない行を弱い候補に回す（既定 `true`、[§3.14](#314-検索結果の整形) の手順 5b）。`false` で回さない。設定ファイルにこのキーがない `config.json` は、次の起動で既定値で補われる。
 - `b_session_match` / `b_session_mismatch` — ランキング式の `b_session` 係数（[§3.6](#36-ランキング式)）。検索リクエストの `effective_session`（呼び出し時引数 → `N3MC_SESSION_ID` 環境変数 → プロセス起動時 UUID）と行の保存時 `session_id` を比較し、一致なら `b_session_match`（既定 `1.0`）、それ以外なら `b_session_mismatch`（既定 `0.6`）を最終スコアに乗算する。両方を `1.0` に設定すれば実質無効化（全行対称）。
 - `skip_code_blocks` — `true` のとき `save_memory` はトリプルバッククォートフェンス（```` ``` ````）を含む本文を拒否し、`{"status": "skipped_code", "saved": false}` を返す。既定は `false`（FastAPI 時代の N3MemoryCore に倣い「コードをメモリに入れたくない」ユーザー向けのオプトイン）。ヒューリスティックはフェンス記号のみ — 散文とコード混在でも一括拒否である。`false` のときは、コードブロックを `[code omitted]` に置き換えて保存する（§3.13）。LLM は §5 の指示で、`skipped_code` を受けた同一ペイロードを再送せず、代わりにコードの要約散文を保存するよう誘導される。
 - `server_port` — 常駐サーバーのポート（既定 `18524`、§3.15）。Free は 18520、Pro は 18521、PostgreSQL 版は 18522、Ollama 版は 18523 を使う。1 台の PC では、N3MC の製品ごとに自分のポートを持たせる（§14）。
@@ -2326,7 +2340,8 @@ n3mcmcp-lite/
     ├── test_mcp_client.py   # Layer 8: MCP thin client
     ├── test_context_limit.py # Layer 9: context size limit
     ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
-    └── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
+    ├── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
+    └── test_grounding.py    # Layer 12: asked words of a short fact question (Redis for some)
 ```
 
 **Layer 3**：ツールのハンドラは `tools.py` にあり（常駐サーバーの中で `/tools/<name>` のハンドラとして呼ばれる）、テストはその文を確かめる。
@@ -2409,7 +2424,7 @@ n3mcmcp-lite/
 | `TestNoTtlRefresh`（*Redis*） | 検索ヒットは、`mem:` / `doc:` / `mem:sha:` / `docsha:` のどのキーの TTL も変えない：単独のレコード、親ドキュメント、そのチャンク、それらのガードは、保存の TTL のままである |
 | `TestOrBm25`（*Redis*） | `quick fox elephant` と `what did the quick fox do` が `quick fox` を含む記録にヒットする。`記憶装置 大阪` が 記憶装置 を含む記録にヒットする。リランクの coverage が `note,` を `note` として数える |
 | `TestTimeBoundsStrict` | `since="yesterday"` / `"2026/11/13"` が `Error:` の文を返す。`since > until` はエラー。日付だけの値はローカルの 0 時（UTC 以外の固定タイムゾーン） |
-| `TestRepairReembed`（*Redis*） | `embedding` なしで保存したエントリに `repair_memory` がベクトルを付ける（1 回の呼び出しで最大 200 件、TTL は変えない、`reembedded` / `remaining` を報告） |
+| `TestRepairReembed`（*Redis*） | `embedding` なしで保存したエントリに `repair_memory` がベクトルを付ける（1 回の呼び出しで最大 200 件、TTL は変えない、`reembedded` / `remaining` を報告）。6 件を `embed=False` で保存して修復しても、`vault passphrase` の BM25 の点は修復の前と同じで、検索の 1 行目に出る（索引を作り直す）。再埋め込みが 0 件なら作り直さない |
 | `TestDeleteOwner`（*Redis*） | 別のオーナーの ID への `delete_memory` は `not_found` を返し、何も削除しない。親のチャンクは `chunk_ids` から削除される |
 | `TestGuardNx`（*Redis*） | 同じ内容を同時に 2 回保存してもレコードは 1 つ。ガードを取ったあとの書き込みが失敗するとガードを解放する |
 | `TestAccessCountNoGhost`（*Redis*） | 検索の途中で失効したか削除されたレコードは作り直されない：キーが 1 つも残らない（TTL のないハッシュも、`mem:sha:` / `docsha:` ガードも残らない） |
@@ -2531,6 +2546,15 @@ n3mcmcp-lite/
 | `TestCollapse` | 同じ content の行は、いちばん上の位置に 1 行だけ残る。順位の値（`score`、`filter_score`、`_version_group`）は上の位置の行のもの、それ以外の値（`id`、`session_id`、`agent_name`、`turn_id`）は新しい記録のもの。上の行にない順位の値は引き継がない |
 | `TestSearch`（*Redis*） | `Database.search` を通して：同じ content の 2 つの記録（2 つの往復で保存）は、新しいほうの 1 行になる |
 | `TestEvidenceExcerpt`（*Redis*） | 28 チャンクの親の先頭・中央・末尾に答えを置くと、MCP の `search_memory` の文（`context_max_chars` 9,500）もフックの塊も、上限の中で答えと `Excerpt of this` の行を含む。チャンクの役割の接頭辞は出さず、保存した親の本文は変わらない。全文が収まるときは全文を出す。親の行は、ヒットしたチャンクを `_hit_texts` に持つ。親 2 つと弱い候補 1 つのとき、どれも答えがあり、最初のヒットしたチャンクが先に来る。短い行は変えない |
+
+### Layer 12: `tests/test_grounding.py`
+
+`TestSearch` だけがテスト用の Redis を使う。`TestSearch` は `min_score` と `relative_min_score_ratio` を `0.0` にして、手順 5b だけが行を分けるようにする。
+
+| テストクラス | テスト内容 |
+|---|---|
+| `TestAskedTerms` | 手順 5b の例の質問の語と、「ミレイは何歳？」→ `ミレイ`・`歳`、「請求書の承認は誰がしている？」→ `請求書`・`承認`、「Which GPU vendor do we use for inference?」→ `GPU`・`vendor`。空、依頼、名詞だけの句、「今日の昼ごはんは何だった？」（主題の印の前がひらがな）、`Who …`、2 つの文、改行、15 語以上の英語の質問は空。`is_grounded`：「猫の名前はモカ」は `猫`・`名前` を含み `誕生日` を含まない、`node` と `NODES`、`ip` は `ship` に当たらない、`ssid` は `SSID` に当たる。英語の質問と日本語の記録、CJK の語と CJK のない記録は確かめない。`N3MC Pro のライセンスは？` の `Pro` は日本語の記録で確かめる。`grounding_check_enabled` の既定は `true` |
+| `TestSearch`（*Redis*） | 「猫の名前はモカ。三毛猫で、朝5時に起こしに来る。」を保存すると、「猫の名前は？」では普通の行、「猫の誕生日はいつ？」では普通の行がなく、その行が `_weak` の付いた弱い候補の 1 番目になる。`grounding_check_enabled: false` では普通の行のまま。`cos_sim` が `vector_min_cos` + 余裕以上なら普通の行のまま。依頼（「猫の誕生日のお祝いの準備をお願いします」）では普通の行のまま。2 つの記録がどちらも回されても、弱い候補に同じ行は 2 回出ない |
 
 ### 安全なインポートパス: `test_safe_path.py`（モデル不要）
 

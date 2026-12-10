@@ -25,6 +25,7 @@ DOCSHA_PREFIX = "docsha:"
 DOC_HIT_CHUNKS = 3
 PAGE_SIZE = 200
 REPAIR_BATCH = 200
+REINDEX_WAIT_SECONDS = 5
 
 CONNECTION_ERRORS = (redis.ConnectionError, redis.TimeoutError)
 
@@ -347,6 +348,36 @@ class Database:
         except redis.ResponseError as exc:
             self.index_ready = False
             self.index_error = str(exc)
+
+    def _rebuild_index(self) -> None:
+        """Drop and recreate the index (records stay), then wait for it to be read again.
+
+        Writing `embedding` into an indexed record makes RediSearch index it again, and the
+        entry it replaces lowers that record's BM25 score until enough such documents pile
+        up for the garbage collector. A fresh index brings it back (spec §3.10).
+        """
+        try:
+            _, dim = self._index_shape()
+        except redis.ResponseError:
+            dim = None
+        if dim is not None and dim != self.cfg["embedding_dim"]:
+            return  # index_dim_mismatch: the user decides (§3.10); do not reindex old vectors
+        try:
+            self.client.execute_command("FT.DROPINDEX", INDEX)
+        except redis.ResponseError as exc:
+            if "unknown index" not in str(exc).lower() and "no such index" not in str(exc).lower():
+                raise
+        self.index_ready = False
+        self.ensure_index()
+        deadline = time.monotonic() + REINDEX_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                info = _pairs(self.client.execute_command("FT.INFO", INDEX))
+            except redis.ResponseError:
+                break
+            if _s(info.get("indexing", b"0")) in ("0", "0.0"):
+                break
+            time.sleep(0.05)
 
     def _ft_search(self, *args):
         try:
@@ -730,13 +761,35 @@ class Database:
             cut = max(r["filter_score"] for r in ranked) * ratio
             ranked = [r for r in ranked if r["filter_score"] >= cut or "_version_group" in r]
         normal = collapse_identical(ranked)[:limit]
+        normal, ungrounded = self._grounding_split(query, normal)
 
-        weak = []
+        weak = [dict(r, _weak=True) for r in ungrounded]
         wanted = min(cfg["min_results"], limit)
-        if len(normal) < wanted and query.strip():
+        if len(normal) + len(weak) < wanted and query.strip():
             pool = self._rank([dict(r) for r in everything.values()], parents, query, session)
-            weak = self._weak_matches(query, normal, pool, wanted - len(normal))
+            weak += self._weak_matches(query, normal + ungrounded, pool, wanted - len(normal) - len(weak))
         return normal, weak, message
+
+    def _grounding_split(self, query: str, rows: list):
+        """(rows that contain what a short fact question asks about, the others).
+
+        Spec §3.14 step 5b: a row that is only about the same topic ("猫の名前は
+        モカ" for "猫の誕生日は？") moves to the weak matches. A row whose cosine is
+        well above the floor stays (a paraphrase that uses other words).
+        """
+        if not self.cfg.get("grounding_check_enabled", True) or not rows:
+            return rows, []
+        terms = processor.asked_terms(query)
+        if not terms:
+            return rows, []
+        strong = self.cfg["vector_min_cos"] + processor.GROUNDING_COS_MARGIN
+        kept, moved = [], []
+        for row in rows:
+            if row.get("cos_sim", 0.0) >= strong or processor.is_grounded(terms, row["content"], query):
+                kept.append(row)
+            else:
+                moved.append(row)
+        return kept, moved
 
     def _weak_matches(self, query: str, normal: list, pool: list, count: int) -> list:
         ids = {r["id"] for r in normal}
@@ -996,6 +1049,8 @@ class Database:
             for (key, _), vector in zip(batch, vectors):
                 reembedded += int(self._script(HSET_IF_EXISTS)(keys=[key], args=["embedding", vector]))
                 handled += 1
+        if reembedded:
+            self._rebuild_index()
         result = {"status": "ok", "message": "index ensured", "reembedded": reembedded,
                   "remaining": len(missing) - handled}
         if unavailable or processor.model_status():
