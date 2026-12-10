@@ -578,6 +578,8 @@ $$time\_decay = 2^{-\frac{days\_elapsed}{half\_life\_days}}$$
 
 設定で `lexical_rerank_enabled: false` にするとこのパスをスキップし、ハイブリッドスコアのみで並び替える。
 
+**語に分けるのは 1 回の検索で 1 度**：1 回の検索の中では、質問の語と句（NFKC にして前後の空白を除き、小文字にしたもの）を初めに 1 度だけ作る。各行の本文の語と、NFKC にして小文字にした本文も、同じ本文については 1 度だけ作り（本文から引く辞書に入れる）、普通の行の順位付けと弱い候補の順位付け（§3.14 手順 6）で使い回す。辞書は検索が終われば捨て、検索をまたいでは持たない。`lexical_bonus(query, content, weight, phrase_weight)` は、分けたあとの値から加点を計算する `lexical_bonus_from(query_tokens, phrase, content_tokens, lowered, weight, phrase_weight)` を呼ぶ形にする。式と結果は変わらない。§3.7 の `cjk_bigram_expand` は、CJK の連なりを `_CJK_RANGES` と同じ範囲の文字クラスを持つ 1 つの正規表現で取り出す（1 文字ごとに範囲を調べない）。出力は 1 文字ごとに調べる形と 1 文字も違わない。理由：親ドキュメントの加点は全文に対して計算するので、長い記録が多いと、語に分ける処理が検索の時間のほとんどを占める（実測：中央値 2,533 字の返答 67 件を足した状態で、短い質問の検索の中央値が 277 ms から 93 ms、2,000 字の発言で 773 ms から 172 ms）。
+
 **`min_score` フィルタは語彙リランクの後に、`filter_score` に対して適用する（下記）。** 融合スコアが `min_score` 直下の候補でも、フレーズ一致・coverage によるリランク加点で閾値を超えれば結果に残せるよう、スコアフロアによる足切りは融合時点ではなくリランク**後**に行う。融合時点で枝刈りすると、埋め込みが弱いがクエリ句を完全に含むレコードをリランクが救済する前に捨ててしまうため、この順序が重要である（[§6](#6-設定) `min_score`）。
 
 **`filter_score` — 下限で判定する値**：各候補は 2 つの値を持つ。
@@ -2348,7 +2350,7 @@ n3mcmcp-lite/
 
 **残すテスト `tests/test_cross_session.py` が使う内部の形**：このファイルはこの指示書からは作らないが、次の名前を呼ぶので、生成するコードと `conftest.py` はそれらを備えなければならない。`conftest.py`：`cfg` と並べて、フィクスチャ `rconn`（フラッシュ済みのテスト用 Redis の接続。決定的な偽の埋め込みを適用済み）。`Database(cfg, default_session=<str>)`：セッションを渡さなかったときの `save_memory` と `search` のセッション。`Database.ensure_connected()` は成功すると `"ok"` を返す。`Database.client` は redis-py のクライアント（`close()` できる）。`Database.search(query)` は `(普通の行, 弱い行, メッセージ)` の 3 つ組を返し、行は `content`・`score`・`session_id` を持つ dict で、親ドキュメントのヒットは `_doc` が真。`tools.ToolRunner(cfg, db).call(name, args, nudge=False)` は、その `Database` でツールのハンドラを動かし、文を返す。
 
-### Layer 1: `tests/test_database.py`（34 テスト）
+### Layer 1: `tests/test_database.py`
 
 | テストクラス | テスト内容 | カバレッジ |
 |---|---|---|
@@ -2364,7 +2366,7 @@ n3mcmcp-lite/
 | `TestSerialization` | ベクトルのバイナリ往復、f32 LE パック | シリアライズ |
 | `TestSha1` | SHA1 ヘキサ、空文字、非 ASCII UTF-8、長文 | ダイジェスト |
 
-### Layer 2: `tests/test_processor.py`（52 テスト）
+### Layer 2: `tests/test_processor.py`
 
 | テストクラス | テスト内容 | カバレッジ |
 |---|---|---|
@@ -2376,12 +2378,13 @@ n3mcmcp-lite/
 | `TestBLocal` | `b_local` は保存した importance を 0.5〜2.0 に収めたもの。読めない importance と NaN は 1.0 | ランキング式（§3.6） |
 | `TestRemovedCounterSettings` | `config.json` の `access_count_enabled`、`access_count_weight`、`access_count_max_boost`、`ttl_refresh_top_k`（型や範囲が誤っていても）は `config_type` の通知を出さず、既定値にもなく、ファイルも書き換えない | 設定（§6） |
 | `TestLexicalRerank` | 語彙被覆、フレーズブースト、短文優先、ゼロ被覆は非劣化 | 軽量リランカー |
+| `TestBigramSpeedup` | `cjk_bigram_expand` の出力が、1 文字ごとに `_is_cjk` で調べる参照の実装と同じ（日本語、英語、韓国語、タイ語・ラオ語・ミャンマー語・クメール語、記号、絵文字、空文字、拡張 B、互換漢字、交互に並ぶ文字列、`_CJK_RANGES` の各範囲の両端とその 1 つ外側）。`lexical_bonus_from` に分けたあとの値を渡した結果が `lexical_bonus` と同じ | 語彙リランクの速さ |
 | `TestPurification` | 複数行コードブロック→`[code omitted]`、インラインコード保持、複数ブロック | 整形 |
 | `TestChunkText` | 閾値以下→単一、長文→分割＋オーバーラップ、境界一致。20 文字より短い末尾は直前のチャンクにつなぐ（本文のどの文字もチャンクに入る） | 親-チャンク |
 | `TestEmbedding` | `passage:`/`query:` プレフィクス、ベクトル次元、同一テキスト類似度 | 埋め込み |
 | `TestEncodingSafety` | 孤立サロゲート除去（`str` / `list` / `dict` / `None`）、全サロゲート入力は空文字列に縮退、除去後の `.encode("utf-8")` が成功 | エンコーディング安全策（§3.13） |
 
-### Layer 3: `tests/test_server.py`（19 テスト）
+### Layer 3: `tests/test_server.py`
 
 | テストクラス | テスト内容 | カバレッジ |
 |---|---|---|
@@ -2424,6 +2427,7 @@ n3mcmcp-lite/
 | `TestNoTtlRefresh`（*Redis*） | 検索ヒットは、`mem:` / `doc:` / `mem:sha:` / `docsha:` のどのキーの TTL も変えない：単独のレコード、親ドキュメント、そのチャンク、それらのガードは、保存の TTL のままである |
 | `TestOrBm25`（*Redis*） | `quick fox elephant` と `what did the quick fox do` が `quick fox` を含む記録にヒットする。`記憶装置 大阪` が 記憶装置 を含む記録にヒットする。リランクの coverage が `note,` を `note` として数える |
 | `TestTimeBoundsStrict` | `since="yesterday"` / `"2026/11/13"` が `Error:` の文を返す。`since > until` はエラー。日付だけの値はローカルの 0 時（UTC 以外の固定タイムゾーン） |
+| `TestLexicalOncePerSearch`（*Redis*） | 400 字を超える記録 3 件と短い記録 3 件で 1 回検索すると、`prepare_query` に質問が渡されるのは 2 回（BM25 の質問と語彙リランクの語）で、ほかの本文はどれも 1 回だけ渡される（ベクトルなしで数える）。`min_score` と相対カットを 0 にしたとき、親ドキュメントの行と短い行の `filter_score` と `score` は、§3.6 の式に `lexical_bonus(query, content, …)` を直接呼んだ値を足したものと同じ |
 | `TestRepairReembed`（*Redis*） | `embedding` なしで保存したエントリに `repair_memory` がベクトルを付ける（1 回の呼び出しで最大 200 件、TTL は変えない、`reembedded` / `remaining` を報告）。6 件を `embed=False` で保存して修復しても、`vault passphrase` の BM25 の点は修復の前と同じで、検索の 1 行目に出る（索引を作り直す）。再埋め込みが 0 件なら作り直さない |
 | `TestDeleteOwner`（*Redis*） | 別のオーナーの ID への `delete_memory` は `not_found` を返し、何も削除しない。親のチャンクは `chunk_ids` から削除される |
 | `TestGuardNx`（*Redis*） | 同じ内容を同時に 2 回保存してもレコードは 1 つ。ガードを取ったあとの書き込みが失敗するとガードを解放する |

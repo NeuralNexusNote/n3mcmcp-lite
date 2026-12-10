@@ -612,7 +612,7 @@ class Database:
                 found[parent_id] = {_s(k): _s(v) for k, v in raw.items()}
         return found
 
-    def _rank(self, candidates: list, parents: dict, query: str, session: str) -> list:
+    def _rank(self, candidates: list, parents: dict, query: str, session: str, lexical=None) -> list:
         """Score chunk rows, fold them into their parent documents, rerank."""
         cfg = self.cfg
         now = time.time()
@@ -651,9 +651,16 @@ class Database:
             results.append(row)
 
         if cfg["lexical_rerank_enabled"]:
+            # lexical = (query tokens, query phrase, {content: (tokens, lowered)}), shared by the
+            # two _rank calls of one search so that each text is split into words only once.
+            query_tokens, phrase, texts = lexical or (*processor.lexical_query(query), {})
             for row in results:
-                bonus = processor.lexical_bonus(
-                    query, row["content"], cfg["rerank_weight"], cfg["rerank_phrase_weight"])
+                parts = texts.get(row["content"])
+                if parts is None and query_tokens:
+                    parts = texts[row["content"]] = processor.lexical_content(row["content"])
+                bonus = processor.lexical_bonus_from(
+                    query_tokens, phrase, *(parts or (set(), "")), cfg["rerank_weight"],
+                    cfg["rerank_phrase_weight"])
                 row["score"] += bonus
                 row["filter_score"] += bonus
         results.sort(key=lambda r: (r["score"], r["timestamp_epoch"], r["id"]), reverse=True)
@@ -753,7 +760,8 @@ class Database:
                 candidates.append(dict(row, cos_sim=0.0))
 
         parents = self._parents({r["parent_id"] for r in everything.values() if r["parent_id"]})
-        ranked = self._rank(candidates, parents, query, session)
+        lexical = (*processor.lexical_query(query), {}) if cfg["lexical_rerank_enabled"] else None
+        ranked = self._rank(candidates, parents, query, session, lexical)
         ranked = [r for r in ranked if r["filter_score"] >= cfg["min_score"]]
         ranked = self._version_order(ranked)
         ratio = cfg["relative_min_score_ratio"]
@@ -766,7 +774,7 @@ class Database:
         weak = [dict(r, _weak=True) for r in ungrounded]
         wanted = min(cfg["min_results"], limit)
         if len(normal) + len(weak) < wanted and query.strip():
-            pool = self._rank([dict(r) for r in everything.values()], parents, query, session)
+            pool = self._rank([dict(r) for r in everything.values()], parents, query, session, lexical)
             weak += self._weak_matches(query, normal + ungrounded, pool, wanted - len(normal) - len(weak))
         return normal, weak, message
 

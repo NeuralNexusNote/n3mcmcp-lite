@@ -65,6 +65,52 @@ class TestRemovedCounterSettings:
         assert json.loads(before)["ttl_refresh_top_k"] == -5
 
 
+class TestBigramSpeedup:
+    """cjk_bigram_expand finds CJK runs with one regex; the output must not change by a character."""
+
+    @staticmethod
+    def reference(text):
+        out, run = [], []
+
+        def flush():
+            if len(run) == 1:
+                out.append(f" {run[0]} ")
+            elif run:
+                out.append(" " + " ".join(run[i] + run[i + 1] for i in range(len(run) - 1)) + " ")
+            run.clear()
+
+        for ch in text:
+            if processor._is_cjk(ch):
+                run.append(ch)
+            else:
+                flush()
+                out.append(ch)
+        flush()
+        return "".join(out)
+
+    def samples(self):
+        texts = ["", "猫", "猫の名前はモカ。", "N3MC Lite のライセンス", "서울의 사무실은 강남역 근처", "ภาษาไทย",
+                 "ພາສາລາວ", "မြန်မာ", "ភាសាខ្មែរ", "a猫b犬c", "猫a犬", "😀 emoji 漢字😀", "記号「」、。！？", "  空白  ",
+                 "𠀋𠀋𠀋 ext-B", "豈更車", "ABC 123 def", "日本語とEnglishが交互に並ぶ文字列"]
+        for low, high in processor._CJK_RANGES:
+            for code in (low - 1, low, high, high + 1):
+                ch = chr(code)
+                texts += [ch, ch * 2, f"x{ch}y", f"{ch}猫{ch}"]
+        return texts
+
+    def test_same_output(self):
+        for text in self.samples():
+            assert processor.cjk_bigram_expand(text) == self.reference(text), repr(text)
+
+    def test_lexical_bonus_from_parts(self):
+        for query, content in [("quick fox", "the quick fox " * 5), ("猫の名前", "猫の名前はモカ"), ("", "x"),
+                               ("短い", "短い")]:
+            tokens, phrase = processor.lexical_query(query)
+            parts = processor.lexical_content(content)
+            assert processor.lexical_bonus_from(tokens, phrase, *parts, 0.3, 0.2) == \
+                processor.lexical_bonus(query, content, 0.3, 0.2)
+
+
 class TestLexicalRerank:
     def test_coverage_and_phrase(self):
         full = processor.lexical_bonus("quick fox", "the quick fox " * 5, 0.3, 0.2)

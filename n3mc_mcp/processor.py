@@ -82,26 +82,21 @@ def _is_cjk(ch: str) -> bool:
     return any(low <= code <= high for low, high in _CJK_RANGES)
 
 
+# The same ranges as _is_cjk, as one character class: a run is found in one regex step
+# instead of one range check per character.
+_CJK_RUN_RE = re.compile("[" + "".join(f"{re.escape(chr(low))}-{re.escape(chr(high))}"
+                                       for low, high in _CJK_RANGES) + "]+")
+
+
+def _bigrams(run: str) -> str:
+    if len(run) == 1:
+        return f" {run} "
+    return " " + " ".join(run[i:i + 2] for i in range(len(run) - 1)) + " "
+
+
 def cjk_bigram_expand(text: str) -> str:
     """Runs of CJK characters become overlapping bigrams; other text is kept."""
-    out = []
-    run = []
-
-    def flush():
-        if len(run) == 1:
-            out.append(f" {run[0]} ")
-        elif run:
-            out.append(" " + " ".join(run[i] + run[i + 1] for i in range(len(run) - 1)) + " ")
-        run.clear()
-
-    for ch in text:
-        if _is_cjk(ch):
-            run.append(ch)
-        else:
-            flush()
-            out.append(ch)
-    flush()
-    return "".join(out)
+    return _CJK_RUN_RE.sub(lambda m: _bigrams(m.group()), text)
 
 
 def fold_diacritics(text: str) -> str:
@@ -245,16 +240,32 @@ def _tokens(text: str) -> set:
     return set(prepare_query(text).lower().split())
 
 
-def lexical_bonus(query: str, content: str, weight: float, phrase_weight: float) -> float:
-    query_tokens = _tokens(query)
+def lexical_query(query: str):
+    """(query tokens, query phrase) for lexical_bonus_from: made once per search."""
+    return _tokens(query), normalize_text(query).strip().lower()
+
+
+def lexical_content(content: str):
+    """(content tokens, NFKC lower-cased content) for lexical_bonus_from."""
+    return _tokens(content), normalize_text(content).lower()
+
+
+def lexical_bonus_from(query_tokens: set, phrase: str, content_tokens: set, lowered: str,
+                       weight: float, phrase_weight: float) -> float:
     if not query_tokens:
         return 0.0
-    coverage = len(query_tokens & _tokens(content)) / len(query_tokens)
-    lowered = normalize_text(content).lower()
-    phrase = normalize_text(query).strip().lower()
+    coverage = len(query_tokens & content_tokens) / len(query_tokens)
     phrase_bonus = phrase_weight if phrase and phrase in lowered else 0.0
     length_factor = len(lowered) / 50 if len(lowered) < 50 else 1.0
     return (coverage * weight + phrase_bonus) * length_factor
+
+
+def lexical_bonus(query: str, content: str, weight: float, phrase_weight: float) -> float:
+    query_tokens, phrase = lexical_query(query)
+    if not query_tokens:
+        return 0.0
+    content_tokens, lowered = lexical_content(content)
+    return lexical_bonus_from(query_tokens, phrase, content_tokens, lowered, weight, phrase_weight)
 
 
 _ROLE_PREFIX_RE = re.compile(r"^\[(?:user|claude)(?: \d+/\d+)?\] ")

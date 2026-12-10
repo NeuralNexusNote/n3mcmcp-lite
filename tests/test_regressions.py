@@ -589,6 +589,48 @@ class TestTimeBoundsStrict:
         assert processor.parse_time_bounds("", "") == (None, None)
 
 
+class TestLexicalOncePerSearch:
+    """One search splits each text into words once; the scores stay those of lexical_bonus."""
+
+    LONG = ["long reply number {} about the deployment pipeline. ".format(i) * 12 for i in range(3)]
+
+    def save(self, db):
+        for text in self.LONG:
+            assert db.save_memory(text)["saved"]
+        for text in ("deployment pipeline short note", "another short note", "pipeline"):
+            db.save_memory(text)
+
+    def test_each_text_once(self, db, monkeypatch):
+        self.save(db)
+        monkeypatch.setattr(processor, "embed_many", lambda *a: None)  # the test vectors split words too
+        seen = []
+        real = processor.prepare_query
+        monkeypatch.setattr(processor, "prepare_query", lambda text: seen.append(text) or real(text))
+        query = "deployment pipeline reply"
+        db.search(query)
+        assert seen.count(query) == 2  # the BM25 query and the lexical tokens
+        others = [t for t in seen if t != query]
+        assert len(others) == len(set(others)) and others
+
+    def test_scores_unchanged(self, db):
+        self.save(db)
+        db.cfg.update(min_score=0.0, relative_min_score_ratio=0.0)
+        query = "deployment pipeline reply"
+        normal, weak, _ = db.search(query)
+        cfg = db.cfg
+        rows = normal + weak
+        assert any(r.get("_doc") for r in rows) and any(not r.get("_doc") for r in rows)
+        for row in rows:
+            match = cfg["b_session_match"] if row["session_id"] == db.default_session else cfg["b_session_mismatch"]
+            base = processor.base_score(row["cos_sim"], row["keyword_relevance"]) * processor.b_local(row["importance"])
+            bonus = processor.lexical_bonus(query, row["content"], cfg["rerank_weight"], cfg["rerank_phrase_weight"])
+            assert row["filter_score"] == pytest.approx(base + bonus, abs=1e-12)
+            decay = processor.time_decay(row["timestamp_epoch"], cfg["half_life_days"])
+            final = processor.final_score(row["cos_sim"], row["keyword_relevance"], decay,
+                                          processor.b_local(row["importance"]), match)
+            assert row["score"] == pytest.approx(final + bonus, abs=1e-6)
+
+
 class TestRepairReembed:
     def test_adds_vectors(self, db, runner):
         ids = [db.save_memory(f"repair entry {i}", embed=False)["id"] for i in range(205)]

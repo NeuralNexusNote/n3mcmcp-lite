@@ -583,6 +583,8 @@ Parent-document resolution happens **before** lexical rerank: chunk hits are exp
 
 Set `lexical_rerank_enabled: false` in config to skip this pass (candidates are then sorted by the hybrid score only).
 
+**Words are split once per search**: within one search, make the query tokens and the query phrase (NFKC, stripped, lower-cased) once at the start. The tokens of a row's text and its NFKC lower-cased text are also made once per distinct text (kept in a dictionary keyed by the text) and reused by the ranking of the normal rows and of the weak rows (§3.14 step 6). The dictionary is dropped when the search ends; nothing is kept across searches. `lexical_bonus(query, content, weight, phrase_weight)` calls `lexical_bonus_from(query_tokens, phrase, content_tokens, lowered, weight, phrase_weight)`, which computes the bonus from the split values. The formula and the result do not change. `cjk_bigram_expand` (§3.7) finds CJK runs with one regex whose character class holds the same ranges as `_CJK_RANGES` (no range check per character); its output is identical, character for character, to checking each character. Why: the bonus of a parent document is computed on the full text, so with many long records, splitting text into words takes most of the search time (measured: with 67 replies of median 2,533 characters added, the median search for a short question went from 277 ms to 93 ms, and for a 2,000-character message from 773 ms to 172 ms).
+
 **The `min_score` filter is applied AFTER lexical rerank, on `filter_score` (below).** A candidate whose fused score sits just below `min_score` can still be kept if the phrase/coverage rerank boost lifts its final score over the threshold, so the score floor is enforced *after* rerank rather than at fusion time. Pruning at fusion time would discard a record that contains the exact query phrase but has a weak embedding before the reranker could rescue it — hence this ordering matters (see [§6](#6-configuration) `min_score`).
 
 **`filter_score` — what the floors judge**: every candidate carries two values.
@@ -2360,7 +2362,7 @@ n3mcmcp-lite/
 
 **Internal shape the kept `tests/test_cross_session.py` relies on:** that file is not generated from this specification, but it calls these names, so the generated code and `conftest.py` must provide them. `conftest.py`: a fixture `rconn` (the flushed test Redis connection, with the deterministic fake embeddings already applied) next to `cfg`. `Database(cfg, default_session=<str>)`: the session used by `save_memory` and `search` when none is passed; `Database.ensure_connected()` returns `"ok"` on success; `Database.client` is the redis-py client (it has `close()`); `Database.search(query)` returns a 3-tuple `(ordinary rows, weak rows, message)` whose rows are dicts with `content`, `score` and `session_id`, and `_doc` true for a parent-document hit. `tools.ToolRunner(cfg, db).call(name, args, nudge=False)` runs a tool handler on that `Database` and returns its text.
 
-### Layer 1: `tests/test_database.py` (34 tests)
+### Layer 1: `tests/test_database.py`
 
 | Test class | What it covers | Area |
 |---|---|---|
@@ -2376,7 +2378,7 @@ n3mcmcp-lite/
 | `TestSerialization` | Vector binary round-trip, f32 LE packing | Serialization |
 | `TestSha1` | SHA1 hex, empty string, non-ASCII UTF-8, long input | Digest |
 
-### Layer 2: `tests/test_processor.py` (52 tests)
+### Layer 2: `tests/test_processor.py`
 
 | Test class | What it covers | Area |
 |---|---|---|
@@ -2388,12 +2390,13 @@ n3mcmcp-lite/
 | `TestBLocal` | `b_local` is the stored importance clamped to 0.5–2.0; an unreadable or NaN importance gives 1.0 | Ranking formula (§3.6) |
 | `TestRemovedCounterSettings` | `access_count_enabled`, `access_count_weight`, `access_count_max_boost` and `ttl_refresh_top_k` in `config.json` (even with wrong types or ranges) give no `config_type` notice, are not defaults, and the file is not rewritten | Config (§6) |
 | `TestLexicalRerank` | Term coverage, phrase boost, short-content preference, zero-overlap non-penalty | Lightweight reranker |
+| `TestBigramSpeedup` | The output of `cjk_bigram_expand` equals a reference that checks each character with `_is_cjk` (Japanese, English, Korean, Thai, Lao, Myanmar, Khmer, symbols, emoji, empty text, Extension B, compatibility ideographs, alternating scripts, both ends of each `_CJK_RANGES` range and the character just outside). `lexical_bonus_from` on the split values gives the same result as `lexical_bonus` | Lexical rerank speed |
 | `TestPurification` | Multi-line code block → `[code omitted]`, inline code preserved, multiple blocks | Purification |
 | `TestChunkText` | Below-threshold→single, long→split+overlap, boundary alignment; a tail shorter than 20 characters is appended to the previous chunk (every character of the body is in a chunk) | Parent-chunk |
 | `TestEmbedding` | `passage:` / `query:` prefixes, vector dimensionality, same-text similarity | Embedding |
 | `TestEncodingSafety` | Lone-surrogate strip on `str` / `list` / `dict` / `None`, all-surrogate input collapses to empty, post-strip `.encode("utf-8")` succeeds | Encoding safety (§3.13) |
 
-### Layer 3: `tests/test_server.py` (19 tests)
+### Layer 3: `tests/test_server.py`
 
 | Test class | What it covers | Area |
 |---|---|---|
@@ -2436,6 +2439,7 @@ Embeddings are deterministic fakes (no model). Classes marked *Redis* need `N3MC
 | `TestNoTtlRefresh` (*Redis*) | A search hit changes the TTL of no `mem:` / `doc:` / `mem:sha:` / `docsha:` key: a standalone record, a parent document, its chunks and their guards keep the TTL of the save |
 | `TestOrBm25` (*Redis*) | `quick fox elephant` and `what did the quick fox do` hit a record containing `quick fox`; `記憶装置 大阪` hits a record containing 記憶装置; rerank coverage counts `note,` as `note` |
 | `TestTimeBoundsStrict` | `since="yesterday"` / `"2026/11/13"` return the `Error:` text; `since > until` is an error; a date-only value is local midnight (fixed non-UTC zone) |
+| `TestLexicalOncePerSearch` (*Redis*) | One search over 3 records longer than 400 characters and 3 short ones passes the query to `prepare_query` twice (the BM25 query and the lexical tokens) and every other text once (counted without vectors). With `min_score` and the relative cut at 0, the `filter_score` and `score` of the parent rows and the short rows equal the §3.6 formula plus `lexical_bonus(query, content, …)` called directly |
 | `TestRepairReembed` (*Redis*) | Entries saved without `embedding` get one from `repair_memory` (at most 200 per call, TTL unchanged, `reembedded` / `remaining` reported). After 6 entries saved with `embed=False` are repaired, the BM25 score for `vault passphrase` is the same as before the repair and the record is the first row of the search (the index is rebuilt). With nothing re-embedded the index is not rebuilt |
 | `TestDeleteOwner` (*Redis*) | `delete_memory` on another owner's id returns `not_found` and deletes nothing; a parent's chunks are deleted from `chunk_ids` |
 | `TestGuardNx` (*Redis*) | Two simultaneous saves of the same content store one record; a failed write after taking the guard releases it |
