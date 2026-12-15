@@ -7,7 +7,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
-## [Unreleased]
+## [2.3.1] — 2026-12-15
 
 ### Changed
 - **The rules file says that only the last message is saved**: the template

@@ -1,8 +1,9 @@
 name: Publish to PyPI
 
 # Trigger: a GitHub Release was published OR a manual rerun.
-# Build the wheel + sdist and upload via PyPI's trusted-publishing
-# (OIDC) so no PyPI API token is stored in repo secrets.
+# Build the wheel + sdist and upload with the PyPI API token stored as
+# PYPI_API_TOKEN in the "pypi" environment. Trusted publishing (OIDC)
+# is not used: PyPI did not accept this repository's OIDC claims.
 #
 # Pre-requisites (configured once, not in this workflow):
 #   1. PyPI trusted publisher entry for this repo + workflow + env:
@@ -51,3 +52,5 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
