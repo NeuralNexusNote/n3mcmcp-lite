@@ -7,6 +7,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
+## [2.3.2] — 2026-12-16
+
+### Changed
+- **Specification only**: the optional quality-review prompt ② (reduce answers
+  that cite records which are only related to an unstored fact) is removed from
+  the specification, EN and JP. The code is the same as 2.3.1.
+
 ## [2.3.1] — 2026-12-15
 
 ### Changed
