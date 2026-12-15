@@ -7,6 +7,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **The rules file says that only the last message is saved**: the template
+  (`<!-- n3mc-lite-behavior v2 -->`) says that of each Claude turn only the
+  last message is saved, not the tool calls or their output. An unedited v1
+  file is backed up and replaced.
+- **Only you can read `audit.log` (Linux)**: the log, which holds the raw text
+  of every message, is created with mode 0600 and its folders are kept at
+  0700; a log and folders an earlier version made are tightened on the next
+  write.
+
 ## [2.3.0] — 2026-12-10
 
 ### Removed

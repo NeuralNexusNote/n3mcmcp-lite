@@ -181,7 +181,7 @@ class TestRulesFile:
     def test_forms_and_hand_edits(self, tmp_path):
         cli._ensure_rules_md(str(tmp_path), False)
         pip_text = self.path(tmp_path).read_text(encoding="utf-8")
-        assert pip_text.splitlines()[0] == "<!-- n3mc-lite-behavior v1 -->"
+        assert pip_text.splitlines()[0] == "<!-- n3mc-lite-behavior v2 -->"
         assert f"{cli.shell_path(sys.executable)} -m n3mc_mcp.cli --search" in pip_text and "{cli}" not in pip_text
         cli._ensure_rules_md(str(tmp_path), True)
         assert f"uvx --from n3memorycore-mcp-lite=={__version__} n3mc-lite --search" in self.path(

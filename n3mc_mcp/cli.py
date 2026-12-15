@@ -940,7 +940,7 @@ def save_claude_turn() -> None:
 
 # ── --stop: rules file and housekeeping ──────────────────────────────────────
 
-_RULES_MD_TEMPLATE = r"""<!-- n3mc-lite-behavior v1 -->
+_RULES_MD_TEMPLATE = r"""<!-- n3mc-lite-behavior v2 -->
 # N3MemoryCore Lite Behavioral Guidelines
 
 These guidelines apply to every Claude Code session in this project. They are
@@ -951,8 +951,10 @@ working memory: every record is deleted 7 days after it was saved.
 All conversations are saved by hooks (UserPromptSubmit + Stop). Do NOT call
 `--buffer` for them. Every non-empty user message and Claude response is
 saved (fenced code blocks as `[code omitted]`); there is no length filter and
-no skip-pattern filter. Make NO acknowledgement when a save succeeds —
-silence is correct. Run `{cli} --buffer "<text>"` only when the user asks
+no skip-pattern filter. Of each Claude turn only the last message is saved:
+earlier messages, tool calls and their output (command output, file contents)
+are not, so read the file or run the command again when you need them. Make
+NO acknowledgement when a save succeeds — silence is correct. Run `{cli} --buffer "<text>"` only when the user asks
 you to remember something specific.
 
 ## Recalled Memory Context
@@ -1009,7 +1011,7 @@ record could not be saved, tell the user prominently and relay the command it
 gives (for example `docker start redis-stack`): until then, new messages are
 kept only in `audit.log`.
 """
-_KNOWN_RULES_MD_HASHES = set()
+_KNOWN_RULES_MD_HASHES = {"06240b36824257a4"}  # v1
 _CLI_FORM_PATTERNS = (r'(?:"[^"\n]*"|[^\s`]+) -m n3mc_mcp\.cli', r"uvx --from n3memorycore-mcp-lite==\S+ n3mc-lite")
 
 

@@ -2080,7 +2080,7 @@ Files inside the data directory:
 - `audit.log`, `audit.log.1` — JSONL audit trail of every hook call, written before anything else; it holds the raw prompts and replies, **including code blocks and pasted text, with no TTL** (§12). Treat it as private data. Rotated at 50 MB by `--stop`, so at most about 100 MB is kept.
 - `turn_id_<session>.txt` (`turn_id.txt` without a session) — the `turn_id` handed from the UserPromptSubmit hook to the Stop hook (§12); files older than 30 days are removed by `--stop`
 
-These files are flat in the data folder (Free keeps them in a `.memory/` subfolder; Lite has no database file to separate them from). `audit.log` is the only file that keeps conversation text beyond Redis's TTL; it exists because the hook must not lose a message when Redis is down (§12).
+These files are flat in the data folder (Free keeps them in a `.memory/` subfolder; Lite has no database file to separate them from). `audit.log` is the only file that keeps conversation text beyond Redis's TTL; it exists because the hook must not lose a message when Redis is down (§12). **Only the user can read `audit.log`** (it holds every prompt and reply in full, code blocks and credentials included): `ensure_data_dir` creates the data folder with mode `0700` and keeps it `0700`, and `audit_append` creates the log with mode `0600`; on every write it takes the group and other bits off the folder, `audit.log` and `audit.log.1` an earlier version made (POSIX). A failing `chmod` is ignored (the write goes on).
 
 > **⚠️ Why the home directory, not the platform app-data directory**: versions up to 1.6.x kept the config in the platform user-data directory (`%LOCALAPPDATA%\n3mc-workingmemory\n3mc-workingmemory\` on Windows, via `platformdirs`). The Microsoft Store (MSIX) build of the Claude desktop app runs the MCP servers it launches inside its package container, and Windows **redirects their reads and writes under `%LOCALAPPDATA%`** to `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\…`. A config there would exist twice on the same PC, with two different `owner_id`s — one for servers launched by the desktop app, one for servers launched from a terminal (`claude`, scripts) — and because search and list filter by `owner_id` (§3.12), memories saved from one would be invisible to the other, on the same Redis. The home directory is not redirected, so every launcher reads the same file.
 
@@ -2469,7 +2469,7 @@ Fake embeddings (no model). Classes marked *Redis* need `N3MC_REDIS_TEST_URL`. T
 
 | Test class | What it covers |
 |---|---|
-| `TestAuditFirst` | Both hook entries append `{"ts", "hook", "raw", "payload"}` to `audit.log` before anything else, also when the server and Redis are down and when stdin is not JSON (`payload` = `{"raw": …}`); `raw` is cut to 4,096 characters; a failing `audit.log` write does not stop the hook |
+| `TestAuditFirst` | Both hook entries append `{"ts", "hook", "raw", "payload"}` to `audit.log` before anything else, also when the server and Redis are down and when stdin is not JSON (`payload` = `{"raw": …}`); `raw` is cut to 4,096 characters; a failing `audit.log` write does not stop the hook; (POSIX) even with umask `002` a new `audit.log` is `0600` and the data folder `0700`; a folder at `0775` and `audit.log` / `audit.log.1` at `0664` from an earlier version are `0700` / `0600` after a write; a failing `chmod` does not fail the write |
 | `TestTurnIdHandoff` (*Redis*) | `--hook-submit` makes a new `turn_id`, writes `turn_id_<session>.txt` (name sanitized, 64 characters) and saves `[user]` with it; `--save-claude-turn` reads it and saves `[claude]` with the same `turn_id`; the file is not cleared; without a file a new UUID is used; an image-only prompt still writes a new `turn_id` and saves no `[user]` |
 | `TestStopReadsTurnIdFirst` | `--save-claude-turn` reads `turn_id_<session>.txt` before loading the config and before `ensure_server`: when the file is rewritten inside `ensure_server` (patched), the reply is saved under the `turn_id` from before the rewrite |
 | `TestTranscriptRecovery` (*Redis*) | Free's transcript cases (last text block only; `tool_result`-only, `isMeta`, interruption marker, slash-command, `thinking`, `tool_use`, `isSidechain` lines skipped; the trailing current prompt skipped; an interrupted reply found) save the previous reply under the previous `turn_id`; when Stop already saved it the exact-duplicate rule stores nothing new; a missing or broken transcript logs `transcript_unreadable` and the hook still searches and saves |
@@ -2554,7 +2554,7 @@ Temporary `HOME` only.
 | `TestPluginEnabled` | With `enabledPlugins["n3mc-workingmemory@neuralnexusnote"]` true, `--init` still registers the hooks and the permission rules and prints the message of §12.8 step 3 |
 | `TestPluginRegistersMcp` | `plugin.json` has the `mcpServers` entry of §8 (`uvx` pinned to the package version); `hooks.json` has `SessionStart` only; the marketplace lists the one plugin; `--init` never adds or removes an MCP server in `~/.claude.json` or `.mcp.json`; an `n3mc-workingmemory` entry there is reported as kept |
 | `TestSeparateNames` | Default port 18524, data folder `~/.n3mc-workingmemory`, rules file `n3mc-lite-behavior.md`, PID file `n3mc-lite.pid`, commands `n3mc-lite*` — none equal to Free's (`18520`, `~/.n3mc`, `n3mc-behavior.md`, `n3mc*`) or Pro's (`18521`) |
-| `TestRulesFile` | The rules file is written from the template with the `python -m n3mc_mcp.cli` form, or the `uvx` form with `--uvx`; a file equal to the other form's template is replaced (with backup); a hand-edited file is not replaced and gives `rules_md_edited:<hash>`; the first line is `<!-- n3mc-lite-behavior v1 -->` |
+| `TestRulesFile` | The rules file is written from the template with the `python -m n3mc_mcp.cli` form, or the `uvx` form with `--uvx`; a file equal to the other form's template is replaced (with backup); a hand-edited file is not replaced and gives `rules_md_edited:<hash>`; the first line is `<!-- n3mc-lite-behavior v2 -->` and the template says that of each Claude turn only the last message is saved; `_KNOWN_RULES_MD_HASHES` is `{"06240b36824257a4"}`, and a file with a known hash is backed up and replaced |
 
 ### Layer 11: `tests/test_shaping.py`
 
@@ -2962,7 +2962,7 @@ Claude Code loads `.claude/rules/*.md` of the project at session start. `--stop`
 **Template** (`_RULES_MD_TEMPLATE`, exactly this text with a line feed after the last line; do not rephrase it). `{cli}` is replaced by the command form of this installation: `<python> -m n3mc_mcp.cli` (pip), where `<python>` is `shell_path(sys.executable)` of the process that runs `--stop` — the absolute path of the Python that has the package, with forward slashes, quoted only when `shell_path` has to quote it (§12.8) — or `uvx --from n3memorycore-mcp-lite==<version> n3mc-lite` when `--stop` was called with `--uvx` (plugin). (A bare `python` is another Python when the package is installed in a venv.)
 
 ````markdown
-<!-- n3mc-lite-behavior v1 -->
+<!-- n3mc-lite-behavior v2 -->
 # N3MemoryCore Lite Behavioral Guidelines
 
 These guidelines apply to every Claude Code session in this project. They are
@@ -2973,8 +2973,10 @@ working memory: every record is deleted 7 days after it was saved.
 All conversations are saved by hooks (UserPromptSubmit + Stop). Do NOT call
 `--buffer` for them. Every non-empty user message and Claude response is
 saved (fenced code blocks as `[code omitted]`); there is no length filter and
-no skip-pattern filter. Make NO acknowledgement when a save succeeds —
-silence is correct. Run `{cli} --buffer "<text>"` only when the user asks
+no skip-pattern filter. Of each Claude turn only the last message is saved:
+earlier messages, tool calls and their output (command output, file contents)
+are not, so read the file or run the command again when you need them. Make
+NO acknowledgement when a save succeeds — silence is correct. Run `{cli} --buffer "<text>"` only when the user asks
 you to remember something specific.
 
 ## Recalled Memory Context
@@ -3041,7 +3043,7 @@ kept only in `audit.log`.
 | The content **with its command forms taken out** (below) equals the current template or a previous one (`_KNOWN_RULES_MD_HASHES`) | Back it up (`n3mc-lite-behavior.md.bak-n3mc-lite-<YYYYmmddHHMMSS>`), then write the rendered template. This covers another Python path, the other installation form and an older pinned version |
 | Anything else (edited by the user) | **Do not replace it.** Emit `rules_md_edited:<hash>`: `The rules file <absolute path> has been edited by hand, so it was not updated. Merge the new template manually if needed.` `<hash>` = the first 12 hex characters of the SHA-256 of the file's absolute path |
 
-- Content is compared with line endings normalized to LF. **Taking the command forms out**: replace every match of ``(?:"[^"\n]*"|[^\s`]+) -m n3mc_mcp\.cli`` and of `uvx --from n3memorycore-mcp-lite==\S+ n3mc-lite` with `{cli}`; the result is compared with `_RULES_MD_TEMPLATE` itself and, for a previous template, by the first 16 hex characters of its SHA-256 with `_KNOWN_RULES_MD_HASHES`. v1 is the first template, so the set starts empty. Because the pinned version of the `uvx` form is taken out, a new release does not make every plugin user's file look edited.
+- Content is compared with line endings normalized to LF. **Taking the command forms out**: replace every match of ``(?:"[^"\n]*"|[^\s`]+) -m n3mc_mcp\.cli`` and of `uvx --from n3memorycore-mcp-lite==\S+ n3mc-lite` with `{cli}`; the result is compared with `_RULES_MD_TEMPLATE` itself and, for a previous template, by the first 16 hex characters of its SHA-256 with `_KNOWN_RULES_MD_HASHES`. It holds `06240b36824257a4`, the v1 template. Because the pinned version of the `uvx` form is taken out, a new release does not make every plugin user's file look edited.
 - **Whenever the template changes, bump the marker version and add the hash of the previous unrendered template to `_KNOWN_RULES_MD_HASHES`.**
 - Write through a temporary file in the same folder and `os.replace`.
 - **Why the command form is filled in**: a plugin installation has no package that `python -m` could find (the code lives in `uvx`'s environment), and a pip installation has no reason to start `uvx`. The form that wrote the file is the one that works in that project.
