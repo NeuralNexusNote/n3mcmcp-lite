@@ -3266,15 +3266,6 @@ contract) vs. RAG (hybrid search / CJK bigram / lightweight reranker /
 time decay / auto importance). Generate a scorecard.
 ```
 
-When ① is done, paste ② in the same session.
-
-②
-```
-In N3MemoryCore, reduce the cases where, when the fact asked about is not stored, records that are only related are presented as the basis for the answer.
-CPU only. Keep the existing CLI and hooks compatible, and keep the rate at which the right record is in the top 3.
-The method is up to you. Show the number of wrongly presented answers, the top-3 results and the search time before and after the change.
-```
-
 Opus will actually run the CLI commands (and the MCP thin client in a test folder) and produce a two-axis scorecard: **memory device** (persistence, TTL, dedup, parent doc) vs. **RAG** (retrieval precision, ranking, noise resistance).
 
 > **Note**: The memory device side should score well. The RAG side keeps improving, but the following are not yet implemented. **Whatever the RAG score, ask for improvements:**
