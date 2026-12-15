@@ -3271,8 +3271,8 @@ When ① is done, paste ② in the same session.
 ②
 ```
 In N3MemoryCore, reduce the cases where, when the fact asked about is not stored, records that are only related are presented as the basis for the answer.
-CPU only. Keep the existing CLI and hooks compatible, and keep the rate at which the right record is in the top 3.
-The method is up to you. Show the number of wrongly presented answers, the top-3 results and the search time before and after the change.
+Change the code only: do not add or download any new model (such as a reranker) or package. CPU only. Keep the existing CLI and hooks compatible, and keep the rate at which the right record is in the top 3.
+If the code alone cannot reduce them, change nothing and say so. Show the number of wrongly presented answers, the top-3 results and the search time before and after the change.
 ```
 
 Opus will actually run the CLI commands (and the MCP thin client in a test folder) and produce a two-axis scorecard: **memory device** (persistence, TTL, dedup, parent doc) vs. **RAG** (retrieval precision, ranking, noise resistance).
