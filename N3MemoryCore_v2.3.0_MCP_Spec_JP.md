@@ -2066,7 +2066,7 @@ _SOFT_BREAKS = (
 - `audit.log`、`audit.log.1` — フックの呼び出しをすべて記録する JSONL の監査記録。ほかの何よりも先に書く。プロンプトと応答の原文を、**コードブロックや貼り付けた文も含めて、TTL なしで**持つ（§12）。個人のデータとして扱う。`--stop` が 50 MB でローテーションするので、残るのは最大約 100 MB である。
 - `turn_id_<session>.txt`（セッションがなければ `turn_id.txt`） — UserPromptSubmit フックから Stop フックに渡す `turn_id`（§12）。30 日より古いファイルは `--stop` が消す
 
-これらのファイルは、データフォルダに直接置く（Free は `.memory/` のサブフォルダに置く。Lite には、分けておくべき DB のファイルがない）。Redis の TTL を超えて会話の文を残すファイルは `audit.log` だけである。これがあるのは、Redis が止まっているときに、フックがメッセージを失ってはならないからである（§12）。
+これらのファイルは、データフォルダに直接置く（Free は `.memory/` のサブフォルダに置く。Lite には、分けておくべき DB のファイルがない）。Redis の TTL を超えて会話の文を残すファイルは `audit.log` だけである。これがあるのは、Redis が止まっているときに、フックがメッセージを失ってはならないからである（§12）。**`audit.log` を読めるのはユーザーだけにする**（コードブロックや認証情報を含め、すべてのプロンプトと応答を丸ごと持つため）: `ensure_data_dir` はデータフォルダを `0700` で作り、`0700` に保つ。`audit_append` はログを `0600` で作る。以前の版が作ったフォルダ、`audit.log`、`audit.log.1` からは、書き込みのたびにグループとその他のビットを外す（POSIX）。`chmod` の失敗は無視する（書き込みは続ける）。
 
 > **⚠️ アプリ用のデータフォルダではなくホームフォルダに置く理由**：1.6.x までの版は、設定を OS 標準のユーザーデータフォルダ（Windows では `platformdirs` による `%LOCALAPPDATA%\n3mc-workingmemory\n3mc-workingmemory\`）に置いていた。Microsoft Store（MSIX）版の Claude デスクトップアプリは、起動した MCP サーバーをパッケージの中で動かすので、Windows はその **`%LOCALAPPDATA%` 以下の読み書きを** `%LOCALAPPDATA%\Packages\<パッケージ>\LocalCache\Local\…` **に振り替える**。そこに置くと、同じ PC に `config.json` が 2 つでき、`owner_id` も 2 つになる（デスクトップアプリが起動したサーバー用と、ターミナルの `claude` やスクリプトが起動したサーバー用）。検索と一覧は `owner_id` で絞る（§3.12）ので、同じ Redis なのに、一方で保存した記憶がもう一方から見えない。ホームフォルダは振り替えの対象外なので、どこから起動しても同じファイルを読む。
 
@@ -2457,7 +2457,7 @@ n3mcmcp-lite/
 
 | テストクラス | テスト内容 |
 |---|---|
-| `TestAuditFirst` | どちらのフックの入口も、ほかの何よりも先に `{"ts", "hook", "raw", "payload"}` を `audit.log` に追記する。サーバーと Redis が止まっているときも、stdin が JSON でないとき（`payload` = `{"raw": …}`）も同じ。`raw` は 4,096 文字で切る。`audit.log` への書き込みが失敗してもフックは止まらない |
+| `TestAuditFirst` | どちらのフックの入口も、ほかの何よりも先に `{"ts", "hook", "raw", "payload"}` を `audit.log` に追記する。サーバーと Redis が止まっているときも、stdin が JSON でないとき（`payload` = `{"raw": …}`）も同じ。`raw` は 4,096 文字で切る。`audit.log` への書き込みが失敗してもフックは止まらない。（POSIX）umask `002` でも、新しい `audit.log` は `0600`、データフォルダは `0700`。以前の版が作った `0775` のフォルダと `0664` の `audit.log`・`audit.log.1` は、書き込みのあと `0700` / `0600` になる。`chmod` の失敗では書き込みは失敗しない |
 | `TestTurnIdHandoff`（*Redis*） | `--hook-submit` は新しい `turn_id` を作り、`turn_id_<session>.txt`（名前は無害化し、64 文字）に書き、それで `[user]` を保存する。`--save-claude-turn` はそれを読み、同じ `turn_id` で `[claude]` を保存する。ファイルは空にしない。ファイルがなければ新しい UUID を使う。画像だけのプロンプトでも新しい `turn_id` を書き、`[user]` は保存しない |
 | `TestStopReadsTurnIdFirst` | `--save-claude-turn` は `turn_id_<session>.txt` を、設定の読み込みと `ensure_server` より前に読む：`ensure_server` の中でファイルを書き換えても（差し替え）、応答は書き換える前の `turn_id` で保存される |
 | `TestTranscriptRecovery`（*Redis*） | Free の transcript の場合（最後のテキストブロックだけ。`tool_result` だけ、`isMeta`、中断の印、スラッシュコマンド、`thinking`、`tool_use`、`isSidechain` の行は飛ばす。末尾の今のプロンプトは飛ばす。中断された応答は見つける）で、直前の応答を直前の `turn_id` で保存する。Stop がすでに保存していれば、完全一致の重複の決まりで新しく何も保存しない。transcript がない、または壊れているときは `transcript_unreadable` を記録し、フックはそれでも検索し、保存する |
@@ -2542,7 +2542,7 @@ n3mcmcp-lite/
 | `TestPluginEnabled` | `enabledPlugins["n3mc-workingmemory@neuralnexusnote"]` が true でも、`--init` はフックと許可ルールを登録し、§12.8 の手順 3 のメッセージを出力する |
 | `TestPluginRegistersMcp` | `plugin.json` に §8 の `mcpServers` がある（`uvx` はパッケージの版に固定）。`hooks.json` は `SessionStart` だけ。マーケットプレイスのプラグインは 1 つ。`--init` は `~/.claude.json` にも `.mcp.json` にも MCP サーバーを足さず、消さない。そこにある `n3mc-workingmemory` の項目は「残す」と知らせる |
 | `TestSeparateNames` | 既定のポート 18524、データフォルダ `~/.n3mc-workingmemory`、ルールファイル `n3mc-lite-behavior.md`、PID ファイル `n3mc-lite.pid`、コマンド `n3mc-lite*` — どれも Free のもの（`18520`、`~/.n3mc`、`n3mc-behavior.md`、`n3mc*`）や Pro のもの（`18521`）と同じでない |
-| `TestRulesFile` | ルールファイルは、`python -m n3mc_mcp.cli` の形か、`--uvx` 付きなら `uvx` の形で、テンプレートから書く。もう一方の形のテンプレートと同じファイルは置き換える（バックアップ付き）。手で直したファイルは置き換えず、`rules_md_edited:<hash>` を出す。1 行目は `<!-- n3mc-lite-behavior v1 -->` |
+| `TestRulesFile` | ルールファイルは、`python -m n3mc_mcp.cli` の形か、`--uvx` 付きなら `uvx` の形で、テンプレートから書く。もう一方の形のテンプレートと同じファイルは置き換える（バックアップ付き）。手で直したファイルは置き換えず、`rules_md_edited:<hash>` を出す。1 行目は `<!-- n3mc-lite-behavior v2 -->` で、テンプレートは、Claude のターンは最後のメッセージだけを保存すると書く。`_KNOWN_RULES_MD_HASHES` は `{"06240b36824257a4"}` で、知られたハッシュのファイルは控えを取って置き換える |
 
 ### Layer 11: `tests/test_shaping.py`
 
@@ -2950,7 +2950,7 @@ Claude Code は、セッションの始まりにプロジェクトの `.claude/r
 **テンプレート**（`_RULES_MD_TEMPLATE`。この文そのままで、最後の行の後に改行を 1 つ付ける。言い換えない）。`{cli}` は、このインストールのコマンドの形に置き換える：`<python> -m n3mc_mcp.cli`（pip。`<python>` は `--stop` を動かすプロセスの `shell_path(sys.executable)` — パッケージを持つ Python の絶対パスを、スラッシュで、`shell_path` が引用符を要るとしたときだけ引用符で囲んだもの、§12.8）、または `--stop` が `--uvx` 付きで呼ばれたときは `uvx --from n3memorycore-mcp-lite==<version> n3mc-lite`（プラグイン）。（パッケージを venv に入れたとき、ただの `python` は別の Python である。）
 
 ````markdown
-<!-- n3mc-lite-behavior v1 -->
+<!-- n3mc-lite-behavior v2 -->
 # N3MemoryCore Lite Behavioral Guidelines
 
 These guidelines apply to every Claude Code session in this project. They are
@@ -2961,8 +2961,10 @@ working memory: every record is deleted 7 days after it was saved.
 All conversations are saved by hooks (UserPromptSubmit + Stop). Do NOT call
 `--buffer` for them. Every non-empty user message and Claude response is
 saved (fenced code blocks as `[code omitted]`); there is no length filter and
-no skip-pattern filter. Make NO acknowledgement when a save succeeds —
-silence is correct. Run `{cli} --buffer "<text>"` only when the user asks
+no skip-pattern filter. Of each Claude turn only the last message is saved:
+earlier messages, tool calls and their output (command output, file contents)
+are not, so read the file or run the command again when you need them. Make
+NO acknowledgement when a save succeeds — silence is correct. Run `{cli} --buffer "<text>"` only when the user asks
 you to remember something specific.
 
 ## Recalled Memory Context
@@ -3029,7 +3031,7 @@ kept only in `audit.log`.
 | **コマンドの形を取り除いた**内容（下記）が、今のテンプレートか前のテンプレート（`_KNOWN_RULES_MD_HASHES`）と同じ | バックアップし（`n3mc-lite-behavior.md.bak-n3mc-lite-<YYYYmmddHHMMSS>`）、置き換えたテンプレートを書く。Python のパスが違うとき、もう一方のインストールの形のとき、固定した版が古いときも、これに当たる |
 | それ以外（利用者が直したもの） | **置き換えない。** `rules_md_edited:<hash>` を出す：`The rules file <absolute path> has been edited by hand, so it was not updated. Merge the new template manually if needed.` `<hash>` = ファイルの絶対パスの SHA-256 の、先頭 12 桁の 16 進数 |
 
-- 内容は改行を LF にそろえて比べる。**コマンドの形を取り除く**：``(?:"[^"\n]*"|[^\s`]+) -m n3mc_mcp\.cli`` と `uvx --from n3memorycore-mcp-lite==\S+ n3mc-lite` に当たる部分をすべて `{cli}` に置き換える。その結果を `_RULES_MD_TEMPLATE` そのものと比べ、前のテンプレートとは、SHA-256 の先頭 16 桁の 16 進数を `_KNOWN_RULES_MD_HASHES` と比べる。v1 は最初のテンプレートなので、この集合は空から始まる。`uvx` の形の固定した版も取り除くので、新しいリリースのたびに、プラグインの利用者のファイルが直したもののように見えることはない。
+- 内容は改行を LF にそろえて比べる。**コマンドの形を取り除く**：``(?:"[^"\n]*"|[^\s`]+) -m n3mc_mcp\.cli`` と `uvx --from n3memorycore-mcp-lite==\S+ n3mc-lite` に当たる部分をすべて `{cli}` に置き換える。その結果を `_RULES_MD_TEMPLATE` そのものと比べ、前のテンプレートとは、SHA-256 の先頭 16 桁の 16 進数を `_KNOWN_RULES_MD_HASHES` と比べる。この集合は、v1 のテンプレートの `06240b36824257a4` を持つ。`uvx` の形の固定した版も取り除くので、新しいリリースのたびに、プラグインの利用者のファイルが直したもののように見えることはない。
 - **テンプレートを変えるときは、いつも目印のバージョンを上げ、前の（置き換える前の）テンプレートのハッシュを `_KNOWN_RULES_MD_HASHES` に足す。**
 - 同じフォルダの一時ファイルを通して書き、`os.replace` する。
 - **コマンドの形を埋める理由**：プラグインのインストールには、`python -m` が見つけられるパッケージがない（コードは `uvx` の環境にある）。pip のインストールには、`uvx` を起動する理由がない。そのファイルを書いた形が、そのプロジェクトで動く形である。

@@ -25,9 +25,24 @@ def data_dir() -> str:
     return os.path.abspath(default_data_dir())
 
 
+def strip_group_other(path: str) -> None:
+    """POSIX: take the group and other bits off ``path`` (an earlier version may have made it 0664 / 0775).
+    A failing chmod is ignored."""
+    if os.name == "nt":
+        return
+    try:
+        mode = os.stat(path).st_mode & 0o777
+        if mode & 0o077:
+            os.chmod(path, mode & 0o700)
+    except OSError:
+        pass
+
+
 def ensure_data_dir() -> str:
+    """The data folder, created 0700 and kept 0700: it holds audit.log (spec 7)."""
     folder = data_dir()
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    strip_group_other(folder)
     return folder
 
 
@@ -86,8 +101,14 @@ def audit_append(record: dict) -> None:
     try:
         ensure_data_dir()
         line = json.dumps(record, ensure_ascii=False) + "\n"
-        with _AUDIT_LOCK, open(audit_log_path(), "a", encoding="utf-8", errors="replace") as f:
-            f.write(line)
+        log = audit_log_path()
+        with _AUDIT_LOCK:
+            # only the user can read audit.log: created 0600; a log an earlier version made loses group/other bits
+            fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8", errors="replace") as f:
+                f.write(line)
+        strip_group_other(log)
+        strip_group_other(log + ".1")
     except Exception as exc:  # noqa: BLE001
         import sys
 
