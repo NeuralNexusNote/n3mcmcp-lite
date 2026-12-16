@@ -161,6 +161,10 @@ Use this `docker run` line as written. Do not use `docker run -d --name redis-st
 
 #### Method A: Generate from the spec (primary, recommended)
 
+> **Generate from this spec only (spec first)**: When generating anew from this specification, on Windows and Ubuntu alike, build the code and tests from the attached specification (the copy placed in the folder) and nothing else. Do not download, open, consult or copy any existing implementation of this product or its variants — including GitHub repositories, tags and releases, published packages, and copies in other local folders — not even to compare with or verify the spec. If the spec is missing something or contradicts itself, tell the user instead of filling the gap from an existing implementation. Downloading the dependencies and the embedding model is not covered by this restriction. "Method B" below is a separate way to install that does not generate from this spec; use it only when the user chooses it.
+>
+> **When the spec version goes up, use your existing code**: When updating code you have already generated to a newer version of this specification, start from the existing code in your working folder and modify it to match the new specification. The "this spec only" rule above applies to new generation. The new specification defines the behaviour; where the existing code differs from it, follow the specification.
+
 1. **Start Redis Stack** (above).
 2. **Hand the spec to an AI and ask it to implement**:
    1. **Make a folder**: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mcmcp-lite`). The code is generated in this folder and stays in use after setup; do not delete or move it later.
@@ -510,7 +514,7 @@ n3mc_idx                    RediSearch index, ON HASH PREFIX 1 mem:
         embedding       VECTOR FLAT 6 TYPE FLOAT32 DIM 768 DISTANCE_METRIC COSINE
 ```
 
-- **Primary Key**: UUIDv7 (time-sortable; generated at insert time). The reference implementation uses `uuid_utils.uuid7`.
+- **Primary Key**: UUIDv7 (time-sortable; generated at insert time). Use `uuid_utils.uuid7`.
 - **Parent docs are NOT indexed**: `doc:` / `docsha:` keys live outside the `PREFIX 1 mem:` index prefix. Search always hits chunks (`mem:*`) first; the parent is looked up in a post-retrieval step (see [§3.11](#311-verbatim-recall-parent-document--chunks-pattern)).
 - **Delete semantics**: `delete_memory` branches on the id:
   - Only records of the configured `owner_id` are deleted (another owner's id → `not_found`).
