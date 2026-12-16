@@ -7,6 +7,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
+## [2.3.3] — 2026-12-16
+
+### Changed
+- **Specification only**: a new generation is made from the specification
+  alone, without fetching or consulting any existing implementation; code you
+  have already generated is updated from your existing code. The code is the same as 2.3.2.
+
 ## [2.3.2] — 2026-12-16
 
 ### Changed
