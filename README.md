@@ -39,7 +39,12 @@ Of the AI's memory, N3MC covers the **conversation history** layer (what was sai
 2. Make a folder: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mcmcp-lite`)
 3. Put the specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md` in that folder, and nothing else
 4. Open Claude Code in that folder: in the Claude desktop app, open the **Code** tab, start a new session with **+ New**, choose **Local**, then **Open folder…** and pick the folder (in a terminal, change to that folder and run `claude`)
-5. Ask: "Please implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md`."
+5. Send this text as it is (so that Claude Code does not stop partway):
+
+   ```text
+   Implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md`. The installation folder is this folder. Carry out the prerequisite checks (folder, Python and Redis), the code generation, the installation from this folder, the registration of the hooks in Claude Code and, if the Claude desktop app is installed, of the entry in its settings file, the automated tests of §9 and the autonomous evaluation of §10, without stopping partway and without asking me to confirm. When you ask me to allow an action, continue from where you were after I allow it. But when the specification says to stop, for example because Redis Stack is not running, show me the steps and stop. When everything is done, show the results in the Evidence Report, and at the very end of your final answer tell me how to restart Claude Code. After I restart it and send "I restarted" in this session, check that memory works, run yourself the checks that can only be done after the restart, and tell me the results and what to do next.
+   ```
+
 6. When it is done, restart Claude Code (closing the window may not be enough: quit Claude from its icon under the "^" at the right end of the taskbar, or sign out of Windows once)
 
 After the restart, open the same session and send "I restarted". Claude Code checks that memory works and tells you what to do next.
@@ -201,8 +206,11 @@ an AI can generate the implementation from it. To do that:
    environment, then click the folder control beside it, choose
    **Open folder…** and pick the folder from step 2. (In a terminal, change
    to that folder and run `claude`.)
-5. **Ask**: in the prompt box, send "Please implement n3mcmcp-lite according
-   to the specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md`."
+5. **Ask**: So that Claude Code does not stop partway, send this text in the prompt box as it is.
+
+   ```text
+   Implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md`. The installation folder is this folder. Carry out the prerequisite checks (folder, Python and Redis), the code generation, the installation from this folder, the registration of the hooks in Claude Code and, if the Claude desktop app is installed, of the entry in its settings file, the automated tests of §9 and the autonomous evaluation of §10, without stopping partway and without asking me to confirm. When you ask me to allow an action, continue from where you were after I allow it. But when the specification says to stop, for example because Redis Stack is not running, show me the steps and stop. When everything is done, show the results in the Evidence Report, and at the very end of your final answer tell me how to restart Claude Code. After I restart it and send "I restarted" in this session, check that memory works, run yourself the checks that can only be done after the restart, and tell me the results and what to do next.
+   ```
 
 The AI first checks the folder, Python and Redis, then generates the package,
 runs `pip install -e .`, registers the hooks (`n3mc-lite --init`) in Claude
@@ -215,6 +223,8 @@ The folder stays in use afterwards: deleting or moving it stops the memory.
 The four-phase workflow is in Appendix B of the specification.
 
 Then restart Claude Code, as in [Step 4 — Restart](#step-4--restart).
+
+After the restart, open the same session and send "I restarted". Claude Code checks that memory works and tells you what to do next.
 
 ### Method B: Install the package (bonus)
 
