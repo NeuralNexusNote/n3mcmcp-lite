@@ -676,3 +676,41 @@ def embed_many(texts: list, kind: str, model_name: str):
 def embed(text: str, kind: str, model_name: str):
     vectors = embed_many([text], kind, model_name)
     return None if vectors is None else vectors[0]
+
+
+# ── answered exchanges (spec §3.14 step 4b) ─────────────────────────────────
+# A reply is cut into parts at runs of 。!！?？, at line breaks and at an ASCII "." followed by white space
+# ("1.5" stays whole); a part ends with a question when its last character, after trailing white space,
+# closing brackets and quotes, is ? or ？ ("!?" and "?!" count as questions).
+_ROLE_PREFIX_RE = re.compile(r"^\[[^\]]*\]\s*")
+_PART_SPLIT_RE = re.compile(r"(?<=[。!！?？])(?![。!！?？)）」』】〕\]}\"'”’》〉])|\n|(?<=\.)\s")
+_PART_TRAIL = " \t\r\n　)）」』】〕]}\"'”’》〉"
+
+
+def strip_role(content: str) -> str:
+    return _ROLE_PREFIX_RE.sub("", content or "", count=1).strip()
+
+
+def _ends_with_question(part: str) -> bool:
+    s = part.rstrip(_PART_TRAIL)
+    if not s:
+        return False
+    if s[-1] in "?？":
+        return True
+    return s[-1] in "!！" and len(s) >= 2 and s[-2] in "?？"
+
+
+def is_question_row(content: str) -> bool:
+    """A user message that ends with a question."""
+    return (content or "").startswith("[user") and _ends_with_question(strip_role(content))
+
+
+def reply_tier(reply) -> int:
+    """1: a reply whose end is not a question. 2: it ends with a question, but an earlier part does not.
+    3: no reply, or every part of it ends with a question (a pure counter-question)."""
+    parts = [p.strip() for p in _PART_SPLIT_RE.split(reply or "") if p and p.strip()]
+    if not parts:
+        return 3
+    if not _ends_with_question(parts[-1]):
+        return 1
+    return 3 if all(_ends_with_question(p) for p in parts) else 2
