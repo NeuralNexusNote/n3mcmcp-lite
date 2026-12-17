@@ -1,4 +1,4 @@
-# N3MemoryCore MCP-Lite v2.3.3 [Volatile Memory — hooks for Claude Code, MCP for other apps]
+# N3MemoryCore MCP-Lite v2.3.4 [Volatile Memory — hooks for Claude Code, MCP for other apps]
 > A NeuralNexusNote™ product — **Lite (ephemeral) build**
 
 > **What is this variant?** The Lite build is the free, marketplace-targeted edition of N3MemoryCore MCP. Storage is **Redis Stack (RediSearch)**, every entry carries a **7-day TTL**, and nothing persists beyond that window. Think of it as working memory — the **Pro build** uses SQLite + sqlite-vec to store memories permanently.
@@ -168,9 +168,9 @@ Use this `docker run` line as written. Do not use `docker run -d --name redis-st
 1. **Start Redis Stack** (above).
 2. **Hand the spec to an AI and ask it to implement**:
    1. **Make a folder**: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mcmcp-lite`). The code is generated in this folder and stays in use after setup; do not delete or move it later.
-   2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v2.3.3_MCP_Spec_EN.md` into that folder (put nothing else in it).
+   2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md` into that folder (put nothing else in it).
    3. **Open Claude Code in that folder**: in the Claude desktop app, open the **Code** tab at the top of the sidebar and start a new session with **+ New**. In the row under the prompt box, choose **Local** as the environment, then click the folder control beside it, choose **Open folder…** and pick the folder from step 1. (In a terminal, change to that folder and run `claude`.)
-   4. **Ask**: in the prompt box, send "Please implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.3.3_MCP_Spec_EN.md`."
+   4. **Ask**: in the prompt box, send "Please implement n3mcmcp-lite according to the specification `N3MemoryCore_v2.3.4_MCP_Spec_EN.md`."
 
    The AI first checks the folder, Python and Redis ([§1](#1-vision), "Setup checks") and stops with instructions if something is missing. The AI generates the package layout, RediSearch index, the resident server, the hooks, the CLI and the MCP thin client. The staged **implement → debug → self-evaluate → quality-review** four-phase workflow is in [Appendix B](#appendix-b-recommended-ai-assisted-workflow).
 3. **Install and register (done by the AI)**: the AI runs `pip install -e .` in the project root, registers the **hooks** in Claude Code with `n3mc-lite --init`, writes the MCP entry (with absolute paths) into the Claude desktop app's configuration file if the app is installed (after a backup, replacing only that entry), and checks that everything starts ([§8 "Automatic registration after code generation"](#automatic-registration-after-code-generation-method-a--required)). Claude Code connects through the hooks and the Claude desktop app through MCP; setup does not register MCP in Claude Code. You do not edit any Claude Code config file.
@@ -188,7 +188,7 @@ If you just want to run it quickly from the published package:
      ```
    - **uvx** (zero-install, isolated env — requires [`uv`](https://docs.astral.sh/uv/)), for the Claude desktop app:
      ```bash
-     uvx --from n3memorycore-mcp-lite==2.3.3 n3mc-workingmemory
+     uvx --from n3memorycore-mcp-lite==2.3.4 n3mc-workingmemory
      ```
    - **Claude Code plugin marketplace** (no pip/uvx command required — the plugin runs the MCP entry through `uvx` for you, but `uv` must still be on PATH):
      ```
@@ -220,7 +220,7 @@ The Lite exists to demonstrate the N3MemoryCore MCP surface on the Claude Market
 
 > **1. Install folder check**: Method A writes the code into the folder the AI is open in (the current working directory): `pyproject.toml`, `README.md`, `tests/`, `n3mc_mcp/` and the other files of §2. That folder stays in use after setup: with `pip install -e .` the hooks, the resident server and the MCP entry run the code from it, so deleting or moving it later stops the memory.
 > 1. Show the user the absolute path of the current working directory and this message: "N3MC Lite will be installed in this folder: <absolute path>. The code will stay here; deleting or moving this folder later stops the memory hooks and the memory server. Continue? (yes/no)". **Wait for the user's answer.** Continue only on a clear yes.
-> 2. Before asking, look at the folder. If it contains anything other than this specification file (`N3MemoryCore_v2.3.3_MCP_Spec_EN.md` / `_JP.md`), `.claude/`, `.git/` and the files of an earlier setup of this product (`n3mc_mcp/`, `tests/`, `.mcp.json`, `pyproject.toml` whose `name` is `n3memorycore-mcp-lite`), **do not ask: abort** and display: "This folder already contains other files (for example a project of yours). Setting up here could overwrite them. Create an empty folder such as `~/n3mcmcp-lite`, open the AI there, and run this setup again." Never overwrite or mix into an existing project.
+> 2. Before asking, look at the folder. If it contains anything other than this specification file (`N3MemoryCore_v2.3.4_MCP_Spec_EN.md` / `_JP.md`), `.claude/`, `.git/` and the files of an earlier setup of this product (`n3mc_mcp/`, `tests/`, `.mcp.json`, `pyproject.toml` whose `name` is `n3memorycore-mcp-lite`), **do not ask: abort** and display: "This folder already contains other files (for example a project of yours). Setting up here could overwrite them. Create an empty folder such as `~/n3mcmcp-lite`, open the AI there, and run this setup again." Never overwrite or mix into an existing project.
 > 3. If the folder holds an earlier setup, say so in the message (with the version in its `pyproject.toml`) and ask whether to regenerate the code from this specification or keep it. An earlier setup may have been copied from another PC: any absolute path in `.mcp.json` or `.claude/settings*.json` that does not exist on this PC must be replaced with this PC's path when the server is registered (§8); never keep a path that does not exist.
 > 4. Do not install into the home folder itself (`~`) or a system folder.
 
@@ -267,9 +267,9 @@ n3memorycore-mcp-lite/
 ├── pyproject.toml                  # Package metadata and the five console scripts (below)
 ├── README.md / README_JP.md        # User guide (generated from this spec)
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v2.3.3_MCP_Spec_EN.md / _JP.md   # this specification
+├── N3MemoryCore_v2.3.4_MCP_Spec_EN.md / _JP.md   # this specification
 ├── n3mc_mcp/                       # Python package
-│   ├── __init__.py                 # Version marker (__version__ = "2.3.3")
+│   ├── __init__.py                 # Version marker (__version__ = "2.3.4")
 │   ├── __main__.py                 # Entry point: python -m n3mc_mcp (= the MCP thin client, run())
 │   ├── server.py                   # MCP thin client: stdio, tools/list, forwards tools/call to the resident server (§4.6); run()
 │   ├── tooldefs.py                 # The seven Tool definitions of §5 (3), shared by the thin client and the resident server
@@ -315,13 +315,13 @@ The resident server is started as `python -m n3mc_mcp.cli --run-server` (§3.15)
 
 **`pyproject.toml`**: in the published repository, keep the current file (hatchling build backend, metadata, keywords, classifiers, `[tool.hatch…]` sections) and change only the items below. **When Method A generates into an empty folder**, write this file and then apply the same items: `[build-system]` `requires = ["hatchling>=1.21.0"]`, `build-backend = "hatchling.build"`; `[project]` `name = "n3memorycore-mcp-lite"`, `description = "N3MemoryCore MCP Lite - ephemeral 7-day hybrid-search memory over Redis Stack"`, `readme = { file = "README.md", content-type = "text/markdown" }`, `license = { file = "LICENSE" }`, `requires-python = ">=3.10"`, `authors = [{ name = "NeuralNexusNote" }]`, the dependencies below; `[tool.hatch.build.targets.wheel]` `packages = ["n3mc_mcp"]`. Without the files that `readme` and `license` point to, hatchling cannot build the metadata and `pip install -e .` fails, so Method A also writes `README.md` (a short user guide written from this spec) and `LICENSE` (the full text of the Apache License 2.0). Keywords, classifiers and URLs are optional for a local installation. The plugin files (`plugins/…/plugin.json`, `.claude-plugin/marketplace.json`) belong to the published repository only; Method A does not create them.
 
-- `version = "2.3.3"`.
+- `version = "2.3.4"`.
 - `dependencies`: the current six (`mcp>=1.0.0,<2.0.0`, `redis>=5.0.0,<8.0.0`, `sentence-transformers>=2.7.0`, `uuid-utils>=0.6.0`, `platformdirs>=4.0.0`, `numpy>=1.26.0`) plus `fastapi>=0.110`, `uvicorn>=0.27`, `pydantic>=2.0`, `psutil>=5.9` (Free's lower bounds).
 - `[project.optional-dependencies] dev`: add `httpx>=0.27` (FastAPI `TestClient`).
 - `[project.scripts]`: the five scripts of the table above.
 - The classifier `Operating System :: OS Independent` becomes `Operating System :: Microsoft :: Windows` and `Operating System :: POSIX :: Linux` (macOS is not a target).
 
-`.claude-plugin/marketplace.json` `metadata.version` and `plugins/n3mc-workingmemory/.claude-plugin/plugin.json` `version` are the package version (`2.3.3`). **The `uvx` commands are pinned to the same version**: every `uvx --from n3memorycore-mcp-lite==<version>` in this document (the plugin's MCP entry, the rules file's `{cli}`, the desktop registration) names the package version; a release changes all of them together with the two `version` fields. Without the pin, the plugin and a pip installation could run different versions, whose servers have different `code_version`s and replace each other (§4.6).
+`.claude-plugin/marketplace.json` `metadata.version` and `plugins/n3mc-workingmemory/.claude-plugin/plugin.json` `version` are the package version (`2.3.4`). **The `uvx` commands are pinned to the same version**: every `uvx --from n3memorycore-mcp-lite==<version>` in this document (the plugin's MCP entry, the rules file's `{cli}`, the desktop registration) names the package version; a release changes all of them together with the two `version` fields. Without the pin, the plugin and a pip installation could run different versions, whose servers have different `code_version`s and replace each other (§4.6).
 
 **Files kept as they are (not generated from this specification)**: `SECURITY.md`, `CONTRIBUTING.md`, `.github/` (issue and PR templates, `workflows/test.yml`, `workflows/pypi-publish.yml`, `workflows/mcp-registry-publish.yml`), `server.json` (MCP registry entry), `.gitignore`, the evaluation scripts `tests/eval_*.py`, and `tests/test_cross_session.py`. Regenerating the code must not delete or rewrite them. When the CI matrix in `.github/workflows/test.yml` is edited by hand, it lists Windows and Linux only.
 
@@ -998,6 +998,9 @@ Do not simply rank every KNN candidate. With `multilingual-e5`, even unrelated r
    - 0.98 was measured with `multilingual-e5-base`: the same setting re-made → 1.0; settings with the same shape but different values → 0.88–0.91; different items inside one long reply → at most 0.95.
 5. **Relative cut** — drop results whose **`filter_score`** is below `relative_min_score_ratio` (default `0.6`) × the highest `filter_score`, except rows marked `_version_group` (old versions stay visible next to the new one). `0.0` disables it. Step 4 moves rows while each position keeps its `score`; `filter_score` moves with the position in the same way.
    - **5a. Collapsing identical content** — results with exactly the same content are reduced to a single entry at the highest position. That entry keeps the **ranking values** of its position (`score`, `filter_score`, the raw `cos_sim` and `keyword_relevance`, `_version_group`; a ranking value the row at that position lacks is not carried) and takes **every other value** (`id`, `timestamp`, `timestamp_epoch`, `turn_id`, `session_id`, `agent_name`, `parent_id` and so on) from the **newest record** (the newer `(timestamp_epoch, id)`). Hook records are de-duplicated per exchange (§3.8), so the same message (such as "yes") saved in several exchanges becomes several records with the same text. Why: moving only some values gives a row whose `id` is the newer record while its `session_id` or `turn_id` is the older one's, so the source shown disagrees with the record looked up by `id`.
+      - **The same question: an exchange that holds an answer represents it**: when the rows collapsed are user messages (rows starting with `[user`) whose text ends with a question mark, the values other than the ranking values are taken from an exchange that holds an answer, not simply from the newest record. A text ends with a question mark when its last character, after trailing white space, closing brackets and closing quotes, is `?` or `？` (`!?` and `?!` count too). The reply of an exchange is its `[claude` rows of the same `turn_id`, in saved order, role prefixes removed, joined with line breaks; it is cut into parts at runs of `。!！?？`, at line breaks and at an ASCII `.` followed by white space (the `.` of `1.5` does not cut). Each exchange gets a tier: **1** — there is a reply and it does not end with a question mark; **2** — it ends with a question mark, but an earlier part does not (an answer followed by a question, such as "120名です。ほかに確認しますか？"); **3** — there is no reply, or every part ends with a question mark (a counter-question, such as "どの件ですか？" or "本館ですか？\n別館ですか？"). The representative is the newest exchange of the lowest tier present; the ranking values stay those of the position. Other rows (requests, replies, notes) are collapsed to the newest record as before. A newer answer to the same question ("46" after "45") still wins, since both are tier 1. Why: when the newer exchange of the same question is only a counter-question, taking the newest record made the older exchange that holds the answer unreachable, and a short answer such as "45" does not reach the top rows on its own.
+      - **A question without an answer is no basis**: when the search query (surrounding white space removed) is the same text as such a question (role prefix and surrounding white space removed), the question's exchanges of tier 3 are not used as a basis for an answer: their rows leave the normal rows (they can still come back as weak matches, step 6). A search for the question history ("what did I ask about …?") has a different text and is not affected. Do not fill the freed place with an unrelated exchange. Tier 2 exchanges stay: a counter-question with a preface or a line break cannot be told from an answer followed by a question by the sentence form alone, and this rule uses no word lists.
+      - **Reading the replies**: one query for all the exchanges concerned, only for the candidates' own exchanges, in the same range as the search (its period and its owner). They are read only when two or more rows hold the same question or a row holds the query's own question. Keep the `turn_id` of every candidate before collapsing (after it, the older exchange cannot be found). No model and no word lists are used, only the stored rows; a short answer is never dropped for its length or for having few words in common with the query.
    - Then truncate the normal rows to `limit` — after step 5b, which checks every normal row.
    - **5b. Checking the asked words** (`grounding_check_enabled`, default `true`) — for a short fact question, do not offer as an answer a row that is only about the same topic and lacks what is asked ("猫の名前はモカ" for "猫の誕生日はいつ？"). Before truncating to `limit`, take the **asked words** of the question (`asked_terms`, below). When there are any, every normal row that meets none of the following leaves the normal rows; the normal rows left are then truncated to `limit`, so the next row that holds the answer takes the place of a row taken out. A row taken out that was among the first `limit` rows before this step goes to the front of the weak rows of step 6, in its original order (marked `_weak`; `score` and `filter_score` unchanged); the others are dropped. `false` skips this step (the rows are truncated to `limit` as they are).
      - Every asked word is in the row's text, and the row holds a value of the kind the question asks for (`asked_kind`, below) when it asks for one. The text has one leading role prefix (`[user] `, `[claude 1/2] `, ...) removed, is NFKC-normalized and lower-cased. An ASCII word is looked for as a string starting at a word start (not preceded by a lower-case ASCII letter or digit); a word that ends in `ing`, `ed`, `es` or `s` may also match without that ending (the first of these four that it ends with) when 3 or more characters are left (`nodes` matches `three node`, `node` matches `nodes`, `launching` matches `launch`, `owns` matches `owner`; `ip` does not match `ship`). Other words are looked for as substrings. The word `名前`, `name`, `called` or `named` is found when the text has a naming phrase: `という`, `って名`, `と呼`, `名前`, `名は`, `名を`, or the whole word `named`, `called`, `name` or `names` ("コロという柴犬" answers "犬の名前は？").
@@ -1359,7 +1362,7 @@ See §8 "Claude Desktop". In Claude Code it is registered by the plugin `n3mc-wo
 
 - **In applications without hooks, saving is up to the model** (§11). The instructions and reminders ask it to save; full conversations are kept only in Claude Code.
 - **The resident server must be able to run** (Python with the dependencies of §2). When it cannot start, searches return the error above and saves go in without vectors.
-- **One installation for all clients.** The hooks, the CLI and the thin client must run the same code: a copy of another version has another `code_version`, and each would replace the other's server on every call (§3.15). Register the desktop app with the absolute path of the same scripts folder the hooks use, or — for plugin users — with the same `uvx --from n3memorycore-mcp-lite==2.3.3 …` form (§8). The plugin's `uvx` commands are pinned to the package version (§2), so the plugin and the desktop app run the same version as long as both use this release.
+- **One installation for all clients.** The hooks, the CLI and the thin client must run the same code: a copy of another version has another `code_version`, and each would replace the other's server on every call (§3.15). Register the desktop app with the absolute path of the same scripts folder the hooks use, or — for plugin users — with the same `uvx --from n3memorycore-mcp-lite==2.3.4 …` form (§8). The plugin's `uvx` commands are pinned to the package version (§2), so the plugin and the desktop app run the same version as long as both use this release.
 
 ---
 
@@ -2123,7 +2126,7 @@ Plugin users (no pip installation; the hooks run through `uvx`):
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.3.3", "n3mc-workingmemory"],
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.4", "n3mc-workingmemory"],
       "env": {
         "N3MC_AGENT_NAME": "claude-desktop"
       }
@@ -2163,7 +2166,7 @@ Requires `uv` on PATH. `plugins/n3mc-workingmemory/.claude-plugin/plugin.json` k
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.3.3", "n3mc-workingmemory"]
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.4", "n3mc-workingmemory"]
     }
   }
 }
@@ -2198,7 +2201,7 @@ python "${CLAUDE_PLUGIN_ROOT}/hooks/install_permissions.py" || py "${CLAUDE_PLUG
 `<FALLBACK>` is the text of the fallback JSON in "Auto-approve" below (with its `\"` escapes).
 
 - The resident server is started by the MCP entry with its own `sys.executable` (`-m n3mc_mcp.cli --run-server`, §3.15), i.e. inside the `uvx` environment.
-- `--uvx` tells hook entries that run through `uvx` (registered by hand as `uvx --from n3memorycore-mcp-lite==2.3.3 n3mc-lite-hook --uvx`) to write the rules file with the `uvx --from n3memorycore-mcp-lite==2.3.3 n3mc-lite` command form (§12). Without it the `python -m n3mc_mcp.cli` form is used (pip installations).
+- `--uvx` tells hook entries that run through `uvx` (registered by hand as `uvx --from n3memorycore-mcp-lite==2.3.4 n3mc-lite-hook --uvx`) to write the rules file with the `uvx --from n3memorycore-mcp-lite==2.3.4 n3mc-lite` command form (§12). Without it the `python -m n3mc_mcp.cli` form is used (pip installations).
 - **Start-up time of `uvx` (Windows 11, uv 0.11.7, package already in the uv cache; median of 10 runs after one warm-up)**: `python -c pass` with the system Python 125 ms; `uvx --from n3memorycore-mcp-lite==2.0.2 python -c pass` 316 ms; `uvx --from n3memorycore-mcp-lite==1.12.2 python -c "import n3mc_mcp.config"` 503 ms. So `uvx` adds about 0.19 s to each start (the plugin's MCP entry starts once per session). Not measured: a run that must download or refresh the package, and Linux. The `uvx` command is pinned to the package version (§2).
 
 **(b) pip**
@@ -2361,6 +2364,7 @@ n3mcmcp-lite/
     ├── test_context_limit.py # Layer 9: context size limit
     ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
     ├── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
+    ├── test_short_answer.py # Layer 11: answered exchanges of the same question (Redis for some)
     └── test_grounding.py    # Layer 12: asked words of a short fact question (Redis for some)
 ```
 
@@ -2526,7 +2530,7 @@ No model. The thin client's handlers are called as functions with the HTTP sende
 
 | Test class | What it covers |
 |---|---|
-| `TestThinNames` | `n3mc-workingmemory`, `n3mc-mcp-lite` and `n3memorycore-mcp-lite` map to `n3mc_mcp.__main__:run`; `serverInfo.name` is `n3mc-workingmemory`; `pyproject.toml` declares version `2.3.3` and `mcp>=1.0.0,<2.0.0` |
+| `TestThinNames` | `n3mc-workingmemory`, `n3mc-mcp-lite` and `n3memorycore-mcp-lite` map to `n3mc_mcp.__main__:run`; `serverInfo.name` is `n3mc-workingmemory`; `pyproject.toml` declares version `2.3.4` and `mcp>=1.0.0,<2.0.0` |
 | `TestThinTools` | `tools/list` gives the seven definitions of §5 (3) verbatim without a server; the instructions are the text of §5 (1) verbatim; the handler is registered with `validate_input=False` (or without it when refused) |
 | `TestForwarding` | Each tool is sent as `POST /tools/<name>?nudge=1` with its arguments, and the answer's text is returned unchanged (byte for byte); `session_id` is filled for `search_memory` / `save_memory` only when missing (argument → `N3MC_SESSION_ID` → the process UUID, the same for every call); `agent_name` is filled (argument → `N3MC_AGENT_NAME` → `clientInfo.name` → empty; a blank argument with no other source becomes empty, never the spaces); an exception in the handler gives exactly `Error: <message>` + `_NUDGE_GENERIC`; no result has `isError` set; `importance: "nan"` reaches the server and gets Lite's JSON (no SDK validation error) |
 | `TestThinNoServer` | With no server / still starting / start failed / another folder's server: `save_memory` saves directly (no `embedding` field, `warning` and `detail` of §4.6); the other tools return the texts of §4.6; Redis down too → the backend error JSON; `delete_memory` / `delete_memories_by_session` and `--delete` / `--delete-session`: not sent → "Nothing was deleted", completed → the normal answer, answer lost after the delete (timeout patched in) → `"status": "unknown"` |
@@ -2567,6 +2571,7 @@ Only `TestSearch` and `TestEvidenceExcerpt` use the test Redis.
 | Test class | What it checks |
 |---|---|
 | `TestCollapse` | Rows with the same content leave one row at the highest position. The ranking values (`score`, `filter_score`, `_version_group`) are those of the upper position; every other value (`id`, `session_id`, `agent_name`, `turn_id`) is the newest record's. A ranking value the upper row lacks is not carried |
+| `test_short_answer.py` | Answered exchanges of the same question (§3.14 step 5a): reply tiers ("45" → 1; "120名です。ほかに確認しますか？" → 2; "どの件ですか？", "本館ですか？\n別館ですか？", "1.5倍ですか？" and no reply → 3); after "45", a later counter-question to the same question leaves the exchange with "45" as the representative, and the counter-question's exchange is neither a normal row nor a recalled turn; a newer answer ("46") wins; a question whose exchanges are all counter-questions or have no reply gives no normal row; a search for the question history still finds the question; identical rows that are not questions still collapse to the newest record; a reply split into chunks is judged by the end of the joined text; the replies are read inside the search's period |
 | `TestSearch` (*Redis*) | Through `Database.search`: two records with the same content (saved in two exchanges) come back as one row, the newer one |
 | `TestEvidenceExcerpt` (*Redis*) | With the answer at the start, middle or end of a 28-chunk parent, both the MCP `search_memory` text (`context_max_chars` 9,500) and the hook block contain the answer and the `Excerpt of this` line, within the limit. Chunk role prefixes are not shown and the stored parent text is unchanged. When the full text fits, it is shown whole. A parent row keeps its hit chunks in `_hit_texts`. With two parents and a weak row, each answer is there, the first hit chunk first. A short row is not changed |
 

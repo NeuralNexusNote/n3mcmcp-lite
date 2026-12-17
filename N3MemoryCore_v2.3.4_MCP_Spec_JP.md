@@ -1,4 +1,4 @@
-# N3MemoryCore MCP-Lite v2.3.3 [Volatile Memory — hooks for Claude Code, MCP for other apps]
+# N3MemoryCore MCP-Lite v2.3.4 [Volatile Memory — hooks for Claude Code, MCP for other apps]
 > NeuralNexusNote™ プロダクト — **Lite（揮発型）版**
 
 > **本版の位置付け**：N3MemoryCore MCP の無償 Lite 版（ワーキングメモリ）。ストレージは **Redis Stack（RediSearch）**、各エントリに **7 日の TTL**、それ以上の永続性はありません。SQLite + sqlite-vec で永続保存する **Pro 版** との差別化を明確化しています。
@@ -165,9 +165,9 @@ docker start redis-stack
 1. **Redis Stack を起動**（上記）。
 2. **本仕様書を AI に読み込ませて実装を依頼**：
    1. **フォルダを作る**:エクスプローラーで、空のフォルダを 1 つ作ります(例:`C:\Users\<あなたの名前>\n3mcmcp-lite`)。コードはこのフォルダに作られ、セットアップのあとも使い続けます。あとで消したり動かしたりしないでください。
-   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.3.3_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
+   2. **指示書を入れる**:ダウンロードした指示書 `N3MemoryCore_v2.3.4_MCP_Spec_JP.md` を、そのフォルダに入れます(このフォルダには、指示書のほかに何も入れません)。
    3. **そのフォルダで Claude Code を開く**:Claude のデスクトップアプリで、サイドバー上部の **Code** タブを開き、**+ New** で新しいセッションを始めます。プロンプト欄の下の行で、環境は **Local** を選び、その横のフォルダの欄で **Open folder…** を選んで、1 のフォルダを選びます。(ターミナルで使うときは、そのフォルダに移って `claude` を起動します。)
-   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.3.3_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
+   4. **頼む**:プロンプト欄に「この指示書 `N3MemoryCore_v2.3.4_MCP_Spec_JP.md` に従って n3mcmcp-lite を実装してください」と書いて送ります。
 
    AI は最初にフォルダ・Python・Redis を確かめ([§1](#1-ビジョン) の「セットアップ前の確認」)、足りないものがあれば手順を示して止まります。AI がパッケージ構成・RediSearch インデックス作成・常駐サーバー・フック・CLI・MCP の薄いクライアントまで生成します。段階的な **実装 → デバッグ → 自律評価 → 品質レビュー** の 4 フェーズ・ワークフローは [付録 B](#付録-b推奨-ai-支援ワークフロー) を参照。
 3. **導入と登録(AI が行う)**：AI がプロジェクトルートで `pip install -e .` を実行し、`n3mc-lite --init` で Claude Code に**フック**を登録し、Claude デスクトップアプリが入っていれば、その設定ファイルに MCP の入口の項目(絶対パス入り)を書き込み(控えを取り、この項目だけを置き換える)、すべてが起動することを確かめます([§8「コード生成の後の自動登録」](#コード生成の後の自動登録方法-a--必須))。Claude Code はフックで、Claude デスクトップアプリは MCP でつなぎます。セットアップでは、Claude Code に MCP を登録しません。Claude Code の設定ファイルを自分で編集する必要はありません。
@@ -185,7 +185,7 @@ docker start redis-stack
      ```
    - **uvx**（事前インストール不要・分離環境 — [`uv`](https://docs.astral.sh/uv/) が必要）。Claude デスクトップアプリ向け：
      ```bash
-     uvx --from n3memorycore-mcp-lite==2.3.3 n3mc-workingmemory
+     uvx --from n3memorycore-mcp-lite==2.3.4 n3mc-workingmemory
      ```
    - **Claude Code プラグインマーケットプレイス**（pip/uvx コマンドを手動で打つ必要なし — プラグインが MCP の入口を `uvx` で動かすが、`uv` は PATH に必要）：
      ```
@@ -217,7 +217,7 @@ Lite は Claude Marketplace で N3MemoryCore MCP の外向き仕様をゼロリ�
 
 > **1. インストール先のフォルダの確認**：方法 A は、AI を開いているフォルダ(カレントディレクトリ)にコードを書き込む。書き込むのは `pyproject.toml`、`README.md`、`tests/`、`n3mc_mcp/` など §2 のファイルである。このフォルダはセットアップの後も使われ続ける。`pip install -e .` で入れた場合、フック・常駐サーバー・MCP の入口はこのフォルダのコードを実行するので、あとでフォルダを消したり移したりすると記憶が動かなくなる。
 > 1. カレントディレクトリの絶対パスを示し、次のメッセージを表示せよ。「N3MC Lite をこのフォルダに入れます: <絶対パス>。コードはここに置かれ、あとでこのフォルダを消したり移したりすると記憶のフックと記憶のサーバーが動かなくなります。続けますか? (yes/no)」。**利用者の答えを待て。**はっきり yes のときだけ続けよ。
-> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.3.3_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
+> 2. 聞く前にフォルダの中を見よ。この指示書(`N3MemoryCore_v2.3.4_MCP_Spec_EN.md` / `_JP.md`)、`.claude/`、`.git/`、この製品の以前のセットアップのファイル(`n3mc_mcp/`、`tests/`、`.mcp.json`、`name` が `n3memorycore-mcp-lite` の `pyproject.toml`)のほかに何かあれば、**聞かずに中止せよ**。表示するメッセージは「このフォルダには、ほかのファイル(たとえばあなたのプロジェクト)がすでに入っています。ここでセットアップすると上書きするおそれがあります。`~/n3mcmcp-lite` のような空のフォルダを作り、そこで AI を開いて、もう一度セットアップを頼んでください。」。既存のプロジェクトを上書きしたり、混ぜたりしてはならない。
 > 3. 以前のセットアップが入っているときは、そのことを(その `pyproject.toml` の版と一緒に)メッセージに書き、この指示書からコードを作り直すか、そのまま使うかを聞け。以前のセットアップは別の PC からコピーされたものかもしれない。`.mcp.json` や `.claude/settings*.json` にある絶対パスのうち、この PC に存在しないものは、サーバーを登録するとき(§8)にこの PC のパスに書き換えよ。存在しないパスを残してはならない。
 > 4. ホームフォルダそのもの(`~`)やシステムのフォルダには入れない。
 
@@ -264,9 +264,9 @@ n3memorycore-mcp-lite/
 ├── pyproject.toml                  # Package metadata and the five console scripts (below)
 ├── README.md / README_JP.md        # User guide (generated from this spec)
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v2.3.3_MCP_Spec_EN.md / _JP.md   # this specification
+├── N3MemoryCore_v2.3.4_MCP_Spec_EN.md / _JP.md   # this specification
 ├── n3mc_mcp/                       # Python package
-│   ├── __init__.py                 # Version marker (__version__ = "2.3.3")
+│   ├── __init__.py                 # Version marker (__version__ = "2.3.4")
 │   ├── __main__.py                 # Entry point: python -m n3mc_mcp (= the MCP thin client, run())
 │   ├── server.py                   # MCP thin client: stdio, tools/list, forwards tools/call to the resident server (§4.6); run()
 │   ├── tooldefs.py                 # The seven Tool definitions of §5 (3), shared by the thin client and the resident server
@@ -312,13 +312,13 @@ n3memorycore-mcp-lite/
 
 **`pyproject.toml`**：公開リポジトリでは、今のファイル（ビルドバックエンド hatchling、メタデータ、キーワード、分類子、`[tool.hatch…]` の各節）を残し、下の項目だけを変える。**方法 A が空のフォルダに生成するとき**は、次のファイルを書いてから同じ項目を当てる：`[build-system]` `requires = ["hatchling>=1.21.0"]`、`build-backend = "hatchling.build"`。`[project]` `name = "n3memorycore-mcp-lite"`、`description = "N3MemoryCore MCP Lite - ephemeral 7-day hybrid-search memory over Redis Stack"`、`readme = { file = "README.md", content-type = "text/markdown" }`、`license = { file = "LICENSE" }`、`requires-python = ">=3.10"`、`authors = [{ name = "NeuralNexusNote" }]`、下の依存。`[tool.hatch.build.targets.wheel]` `packages = ["n3mc_mcp"]`。`readme` と `license` が指すファイルがないと、hatchling がメタデータを作れず `pip install -e .` は失敗する。そのため方法 A は、`README.md`（この指示書から書く短い利用案内）と `LICENSE`（Apache License 2.0 の全文）も書く。キーワード、分類子、URL は、手元へのインストールには要らない。プラグインのファイル（`plugins/…/plugin.json`、`.claude-plugin/marketplace.json`）は公開リポジトリだけのもので、方法 A は作らない。
 
-- `version = "2.3.3"`。
+- `version = "2.3.4"`。
 - `dependencies`：今の 6 つ（`mcp>=1.0.0,<2.0.0`、`redis>=5.0.0,<8.0.0`、`sentence-transformers>=2.7.0`、`uuid-utils>=0.6.0`、`platformdirs>=4.0.0`、`numpy>=1.26.0`）に、`fastapi>=0.110`、`uvicorn>=0.27`、`pydantic>=2.0`、`psutil>=5.9` を足す（下限は Free のもの）。
 - `[project.optional-dependencies] dev`：`httpx>=0.27` を足す（FastAPI の `TestClient` 用）。
 - `[project.scripts]`：上の表の 5 つのスクリプト。
 - 分類子 `Operating System :: OS Independent` を、`Operating System :: Microsoft :: Windows` と `Operating System :: POSIX :: Linux` に変える（macOS は対象外）。
 
-`.claude-plugin/marketplace.json` の `metadata.version` と、`plugins/n3mc-workingmemory/.claude-plugin/plugin.json` の `version` は、パッケージのバージョン（`2.3.3`）である。**`uvx` のコマンドは同じバージョンに固定する**。この文書にあるすべての `uvx --from n3memorycore-mcp-lite==<version>`（プラグインの MCP の入口、ルールファイルの `{cli}`、デスクトップの登録）は、パッケージのバージョンを書く。リリースでは、これらすべてを 2 つの `version` フィールドと一緒に変える。固定しないと、プラグインと pip のインストールが別のバージョンを動かしうる。それらのサーバーは `code_version` が違うので、互いを置き換え合う（§4.6）。
+`.claude-plugin/marketplace.json` の `metadata.version` と、`plugins/n3mc-workingmemory/.claude-plugin/plugin.json` の `version` は、パッケージのバージョン（`2.3.4`）である。**`uvx` のコマンドは同じバージョンに固定する**。この文書にあるすべての `uvx --from n3memorycore-mcp-lite==<version>`（プラグインの MCP の入口、ルールファイルの `{cli}`、デスクトップの登録）は、パッケージのバージョンを書く。リリースでは、これらすべてを 2 つの `version` フィールドと一緒に変える。固定しないと、プラグインと pip のインストールが別のバージョンを動かしうる。それらのサーバーは `code_version` が違うので、互いを置き換え合う（§4.6）。
 
 **そのまま残すファイル（この指示書からは作らない）**：`SECURITY.md`、`CONTRIBUTING.md`、`.github/`（issue と PR のテンプレート、`workflows/test.yml`、`workflows/pypi-publish.yml`、`workflows/mcp-registry-publish.yml`）、`server.json`（MCP レジストリの項目）、`.gitignore`、評価用スクリプト `tests/eval_*.py`、`tests/test_cross_session.py`。コードを作り直しても、これらを消したり書き換えたりしてはならない。`.github/workflows/test.yml` の CI マトリクスを手で直すときは、Windows と Linux だけを並べる。
 
@@ -983,6 +983,9 @@ KNN の候補をそのまま全部順位付けしてはならない。`multiling
    - 0.98 は `multilingual-e5-base` での計測値：同じ設定の作り直し → 1.0、形が同じで値が違う設定 → 0.88〜0.91、1 つの長い返答内の別項目 → 最大 0.95。
 5. **相対カット** — **`filter_score`** が最も高い `filter_score` × `relative_min_score_ratio`（既定 `0.6`）未満の結果を落とす。ただし `_version_group` の印が付いた行は除く（旧版を新版の隣に残すため）。`0.0` で無効化。手順 4 は各位置の `score` をそのままにして行を動かすが、`filter_score` も同じように位置と一緒に残る。
    - **5a. 完全に同じ content の集約** — content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim` と `keyword_relevance` のもとの値、`_version_group`）はその位置の行のままにし（その位置の行にない値は持たせない）、**それ以外のすべての値**（`id`、`timestamp`、`timestamp_epoch`、`turn_id`、`session_id`、`agent_name`、`parent_id` など）は**新しい記録**（`(timestamp_epoch, id)` が新しい行）から取る。フックの記録は往復ごとに重複を判定する（§3.8）ので、「はい」のような同じ発言は往復ごとに別の記録になり、同じ文が何行も並ぶ。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `turn_id` は古い記録のものになり、表示の出典と、`id` で引いた記録が食い違う。
+      - **同じ質問は、答えのある往復が代表になる**: まとめる行が利用者の発言（`[user` で始まる行）で、本文が疑問符で終わるときは、順位の値のほかの値を、いちばん新しい記録からではなく、答えのある往復から取る。本文の終わり（終わりの空白・閉じかっこ・閉じ引用符を除く）が `?` か `？` なら、疑問符で終わると見る（`!?` と `?!` も同じ）。往復の返答は、同じ `turn_id` の `[claude` の行を保存の順につなぎ（役割の接頭辞を外し、改行でつなぐ）、`。!！?？` の続き、改行、空白の前の ASCII の `.` で部分に分ける（`1.5` の `.` では分けない）。往復ごとに段を決める: **1** — 返答があり、終わりが疑問符でない。**2** — 返答は疑問符で終わるが、それより前に疑問符で終わらない部分がある（「120名です。ほかに確認しますか？」のような、答えのあとの質問）。**3** — 返答がない、または返答のすべての部分が疑問符で終わる（「どの件ですか？」「本館ですか？（改行）別館ですか？」のような聞き返し）。代表は、いちばん小さい段の往復のうち、いちばん新しいもの。順位の値は、今までどおりその位置のもの。ほかの行（依頼、返答、メモ）は、今までどおりいちばん新しい記録にまとめる。同じ質問への新しい答え（「45」のあとの「46」）は、どちらも段 1 なので、新しいほうが代表になる。理由: 同じ質問の新しい往復が聞き返しだけのとき、いちばん新しい記録にまとめると、答えのある古い往復を取り出せなくなるため。「45」のような短い答えは、単独では上位の行に入らない。
+      - **答えのない質問は根拠にしない**: 検索の問い（前後の空白を除く）が、そのような質問の本文（役割の接頭辞と前後の空白を除く）と同じとき、その質問の段 3 の往復は、答えの根拠にしない。その往復の行は通常の行から外す（弱い候補としては手順 6 で戻りうる）。質問の履歴を探す検索（「前に…について何を質問した？」）は文が違うので、この決まりに当たらない。空いた所を、関係のない別の往復で埋めない。段 2 の往復は残す: 前置きや改行のある聞き返しは、文の形だけでは答えのあとの質問と見分けられず、この決まりは語の一覧を使わないため。
+      - **返答の読み方**: 対象の往復の返答を、候補の往復だけ、検索と同じ範囲（期間と持ち主）で、1 回の問い合わせでまとめて読む。読むのは、同じ質問の行が 2 つ以上あるときと、問いと同じ文の質問の行があるときだけ。まとめる前に、候補ごとの `turn_id` を持っておく（まとめたあとでは、古い往復を探せない）。モデルも語の一覧も使わず、保存済みの行だけを使う。短い答えを、長さや問いとの語の重なりで落とさない。
    - そのあと、普通の行を `limit` 件に切り詰める。切り詰めは、すべての普通の行を確かめる手順 5b のあとに行う。
    - **5b. 問われた語の確認**（`grounding_check_enabled`、既定 `true`） — 短い事実の質問に、話題が同じだけで問われたことを含まない行（「猫の誕生日はいつ？」に対する「猫の名前はモカ」）を、答えとして出さない。`limit` で切り詰める前に、質問から**問われている語**（`asked_terms`、下）を取り出す。空でなければ、普通の行のうち次のどれにも当たらない行を普通の行から外し、残った普通の行を `limit` 件に切り詰める。外した行の場所には、答えを含む次の行が入る。外した行のうち、この手順の前に先頭から `limit` 件の中にあったものは、手順 6 の弱い候補の先頭に、元の順のまま置く（`_weak` の印を付ける。`score` と `filter_score` は変えない）。それ以外の外した行は捨てる。`false` ではこの手順を行わない（そのまま `limit` 件に切り詰める）。
      - 問われている語がすべて行の本文にあり、質問が値の種類を問うとき（`asked_kind`、下）は、その種類の値が本文にある。本文は先頭の役割の印（`[user] `、`[claude 1/2] ` など）を 1 つ除き、NFKC にして小文字にする。ASCII の語は語の初め（直前が英小文字・数字でない位置）から始まる文字列として探し、`ing`・`ed`・`es`・`s` で終わる語は、その語尾（この 4 つのうち最初に当たるもの）を除いて 3 文字以上残るとき、除いた形でもよい（`nodes` は `three node` に、`node` は `nodes` に、`launching` は `launch` に、`owns` は `owner` に当たる。`ip` は `ship` に当たらない）。それ以外の語は部分文字列として探す。語 `名前`・`name`・`called`・`named` は、本文に名付けの言い方（`という`・`って名`・`と呼`・`名前`・`名は`・`名を`、または語として `named`・`called`・`name`・`names`）があれば、あるものとする（「コロという柴犬」は「犬の名前は？」に答えている）。
@@ -1344,7 +1347,7 @@ stdio。サーバーは `stdin` から JSON-RPC 行を読み、`stdout` に応�
 
 - **フックのないアプリでは、保存はモデル次第である**（§11）。指示とリマインダが保存を頼む。会話を丸ごと残せるのは Claude Code だけである。
 - **常駐サーバーが動けなければならない**（§2 の依存パッケージを持つ Python）。起動できないときは、検索は上のエラーを返し、保存はベクトルなしで入る。
-- **すべてのクライアントに 1 つのインストール。** フック・CLI・薄いクライアントは、同じコードを動かさなければならない。別のバージョンの写しは別の `code_version` を持ち、呼び出しのたびに互いのサーバーを置き換え合う（§3.15）。デスクトップアプリは、フックが使うのと同じスクリプトのフォルダの絶対パスで登録する。プラグインの利用者は、同じ `uvx --from n3memorycore-mcp-lite==2.3.3 …` の形で登録する（§8）。プラグインの `uvx` のコマンドはパッケージのバージョンに固定されている（§2）。そのため、どちらもこのリリースを使う限り、プラグインとデスクトップアプリは同じバージョンを動かす。
+- **すべてのクライアントに 1 つのインストール。** フック・CLI・薄いクライアントは、同じコードを動かさなければならない。別のバージョンの写しは別の `code_version` を持ち、呼び出しのたびに互いのサーバーを置き換え合う（§3.15）。デスクトップアプリは、フックが使うのと同じスクリプトのフォルダの絶対パスで登録する。プラグインの利用者は、同じ `uvx --from n3memorycore-mcp-lite==2.3.4 …` の形で登録する（§8）。プラグインの `uvx` のコマンドはパッケージのバージョンに固定されている（§2）。そのため、どちらもこのリリースを使う限り、プラグインとデスクトップアプリは同じバージョンを動かす。
 
 ---
 
@@ -2111,7 +2114,7 @@ pip でのインストール（絶対パスと `env`）：
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.3.3", "n3mc-workingmemory"],
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.4", "n3mc-workingmemory"],
       "env": {
         "N3MC_AGENT_NAME": "claude-desktop"
       }
@@ -2151,7 +2154,7 @@ Claude Code は、フック（すべてのメッセージと応答を保存し�
   "mcpServers": {
     "n3mc-workingmemory": {
       "command": "uvx",
-      "args": ["--from", "n3memorycore-mcp-lite==2.3.3", "n3mc-workingmemory"]
+      "args": ["--from", "n3memorycore-mcp-lite==2.3.4", "n3mc-workingmemory"]
     }
   }
 }
@@ -2186,7 +2189,7 @@ python "${CLAUDE_PLUGIN_ROOT}/hooks/install_permissions.py" || py "${CLAUDE_PLUG
 `<FALLBACK>` は、下の「自動許可」にあるフォールバックの JSON の文（`\"` のエスケープ込み）である。
 
 - 常駐サーバーは、MCP の入口が自分の `sys.executable` で起動する（`-m n3mc_mcp.cli --run-server`、§3.15）。つまり `uvx` の環境の中で動く。
-- `--uvx` は、`uvx` で動くフックの入口（手で `uvx --from n3memorycore-mcp-lite==2.3.3 n3mc-lite-hook --uvx` と登録したもの）に、ルールファイルを `uvx --from n3memorycore-mcp-lite==2.3.3 n3mc-lite` のコマンドの形で書くよう伝える（§12）。これがなければ `python -m n3mc_mcp.cli` の形を使う（pip のインストール）。
+- `--uvx` は、`uvx` で動くフックの入口（手で `uvx --from n3memorycore-mcp-lite==2.3.4 n3mc-lite-hook --uvx` と登録したもの）に、ルールファイルを `uvx --from n3memorycore-mcp-lite==2.3.4 n3mc-lite` のコマンドの形で書くよう伝える（§12）。これがなければ `python -m n3mc_mcp.cli` の形を使う（pip のインストール）。
 - **`uvx` の起動時間（Windows 11、uv 0.11.7、パッケージは uv のキャッシュに入っている。1 回の慣らしの後の 10 回の中央値）**：システムの Python で `python -c pass` は 125 ms。`uvx --from n3memorycore-mcp-lite==2.0.2 python -c pass` は 316 ms。`uvx --from n3memorycore-mcp-lite==1.12.2 python -c "import n3mc_mcp.config"` は 503 ms。したがって `uvx` は、起動ごとに約 0.19 秒を足す（プラグインの MCP の入口は、セッションごとに 1 回起動する）。計測していないもの：パッケージのダウンロードや更新が要る実行、Linux。`uvx` のコマンドはパッケージのバージョンに固定する（§2）。
 
 **(b) pip**
@@ -2349,6 +2352,7 @@ n3mcmcp-lite/
     ├── test_context_limit.py # Layer 9: context size limit
     ├── test_coexistence.py  # Layer 10: --init, plugin files, coexistence with Free / Pro
     ├── test_shaping.py      # Layer 11: identical content, excerpt of a long parent document (Redis for some)
+    ├── test_short_answer.py # Layer 11: 同じ質問の答えのある往復（一部は Redis）
     └── test_grounding.py    # Layer 12: asked words of a short fact question (Redis for some)
 ```
 
@@ -2514,7 +2518,7 @@ n3mcmcp-lite/
 
 | テストクラス | テスト内容 |
 |---|---|
-| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.3.3` と `mcp>=1.0.0,<2.0.0` を宣言する |
+| `TestThinNames` | `n3mc-workingmemory`、`n3mc-mcp-lite`、`n3memorycore-mcp-lite` は `n3mc_mcp.__main__:run` に対応する。`serverInfo.name` は `n3mc-workingmemory`。`pyproject.toml` はバージョン `2.3.4` と `mcp>=1.0.0,<2.0.0` を宣言する |
 | `TestThinTools` | `tools/list` は、サーバーなしで §5 (3) の 7 つの定義をそのまま返す。指示は §5 (1) の文そのまま。ハンドラは `validate_input=False` で登録する（拒まれたらなしで） |
 | `TestForwarding` | 各ツールは引数を付けて `POST /tools/<name>?nudge=1` として送り、応答の文をそのまま（バイト単位で同じに）返す。`session_id` は `search_memory` / `save_memory` で、ないときだけ埋める（引数 → `N3MC_SESSION_ID` → プロセスの UUID。どの呼び出しでも同じ）。`agent_name` を埋める（引数 → `N3MC_AGENT_NAME` → `clientInfo.name` → 空。空白の引数でほかに値がなければ空にし、空白のまま保存しない）。ハンドラの中の例外は、ちょうど `Error: <メッセージ>` + `_NUDGE_GENERIC` になる。どの結果も `isError` を設定しない。`importance: "nan"` はサーバーに届き、Lite の JSON を受け取る（SDK の検証エラーではない） |
 | `TestThinNoServer` | サーバーがない / まだ起動中 / 起動に失敗した / ほかのフォルダのサーバー：`save_memory` は直接保存する（`embedding` フィールドなし、§4.6 の `warning` と `detail`）。ほかのツールは §4.6 の文を返す。Redis も止まっている → バックエンドエラーの JSON。`delete_memory` / `delete_memories_by_session` と `--delete` / `--delete-session`：未送信 → "Nothing was deleted"、完了 → 通常の応答、削除後に応答が失われた（タイムアウトを差し込む）→ `"status": "unknown"` |
@@ -2555,6 +2559,7 @@ n3mcmcp-lite/
 | テストクラス | テスト内容 |
 |---|---|
 | `TestCollapse` | 同じ content の行は、いちばん上の位置に 1 行だけ残る。順位の値（`score`、`filter_score`、`_version_group`）は上の位置の行のもの、それ以外の値（`id`、`session_id`、`agent_name`、`turn_id`）は新しい記録のもの。上の行にない順位の値は引き継がない |
+| `test_short_answer.py` | 同じ質問の答えのある往復（§3.14 の手順 5a）: 返答の段（「45」→ 1、「120名です。ほかに確認しますか？」→ 2、「どの件ですか？」「本館ですか？（改行）別館ですか？」「1.5倍ですか？」と返答なし → 3）。「45」のあとに同じ質問への聞き返しが来ても、「45」の往復が代表になり、聞き返しの往復は通常の行にも出ない。新しい答え（「46」）が代表になる。往復がすべて聞き返しか返答なしの質問は、通常の行にならない。質問の履歴を探す検索は、今までどおり質問を見つける。質問でない同じ文の行は、今までどおりいちばん新しい記録にまとまる。チャンクに分かれた返答は、つないだ文の終わりで段が決まる。返答は検索の期間の中で読む |
 | `TestSearch`（*Redis*） | `Database.search` を通して：同じ content の 2 つの記録（2 つの往復で保存）は、新しいほうの 1 行になる |
 | `TestEvidenceExcerpt`（*Redis*） | 28 チャンクの親の先頭・中央・末尾に答えを置くと、MCP の `search_memory` の文（`context_max_chars` 9,500）もフックの塊も、上限の中で答えと `Excerpt of this` の行を含む。チャンクの役割の接頭辞は出さず、保存した親の本文は変わらない。全文が収まるときは全文を出す。親の行は、ヒットしたチャンクを `_hit_texts` に持つ。親 2 つと弱い候補 1 つのとき、どれも答えがあり、最初のヒットしたチャンクが先に来る。短い行は変えない |
 

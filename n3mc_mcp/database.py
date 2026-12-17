@@ -768,7 +768,8 @@ class Database:
         if ratio > 0 and ranked:
             cut = max(r["filter_score"] for r in ranked) * ratio
             ranked = [r for r in ranked if r["filter_score"] >= cut or "_version_group" in r]
-        shown = collapse_identical(ranked)
+        chosen, ranked, _moved = self._answered_choice(query, ranked, time_filter)
+        shown = collapse_identical(ranked, chosen)
         # Check every row, not only the first `limit`: a row moved to the weak matches leaves its
         # place to the next row that holds the answer.
         grounded, ungrounded = self._grounding_split(query, shown)
@@ -782,6 +783,56 @@ class Database:
             pool = self._rank([dict(r) for r in everything.values()], parents, query, session, lexical)
             weak += self._weak_matches(query, normal + ungrounded, pool, wanted - len(normal) - len(weak))
         return normal, weak, message
+
+    def _reply_tiers(self, turn_ids, time_filter: str) -> dict:
+        """One search for the candidates' exchanges, in the search's own period: the [claude records of each
+        turn in saved order, prefixes removed and joined, as a tier (processor.reply_tier)."""
+        texts = {t: [] for t in turn_ids}
+        if not texts:
+            return {}
+        tags = "|".join(re.sub(r"([^A-Za-z0-9_])", r"\\\1", t) for t in texts)
+        query = f"@turn_id:{{{tags}}}" + (f" {time_filter}" if time_filter else "")
+        fields = ("content", "owner_id", "turn_id", "timestamp_epoch")
+        reply = self._ft_search(query, "RETURN", len(fields), *fields, "LIMIT", 0, 10000, "DIALECT", 2)
+        found = []
+        for i in range(1, len(reply) - 1, 2):
+            row = _pairs(reply[i + 1])
+            if _s(row.get("owner_id")) != self.cfg["owner_id"]:
+                continue
+            content = _s(row.get("content"))
+            if content.startswith("[claude"):
+                found.append((_float(row.get("timestamp_epoch")), _bare(reply[i]), _s(row.get("turn_id")), content))
+        for _, _, turn, content in sorted(found):
+            if turn in texts:
+                texts[turn].append(processor.strip_role(content))
+        return {t: processor.reply_tier("\n".join(v)) for t, v in texts.items()}
+
+    def _answered_choice(self, query: str, rows: list, time_filter: str):
+        """Spec §3.14 step 4b. ({question content: id of the representative row}, kept rows, moved rows).
+        Rule 1: rows of the same question (a [user record ending with a question) are represented by the
+        newest exchange of the lowest tier. Rule 2: a question identical to the search query whose exchanges
+        are all of tier 3 is no basis for an answer: the rows of those exchanges leave the normal rows."""
+        asked_text = (query or "").strip()
+        groups = {}
+        for row in rows:
+            if row.get("turn_id") and processor.is_question_row(row["content"]):
+                groups.setdefault(row["content"], []).append(row)
+        asked = {c for c in groups if processor.strip_role(c) == asked_text}
+        todo = {c: g for c, g in groups.items() if len(g) >= 2 or c in asked}
+        if not todo:
+            return {}, rows, []
+        tiers = self._reply_tiers({r["turn_id"] for g in todo.values() for r in g}, time_filter)
+        chosen, drop = {}, set()
+        for content, group in todo.items():
+            best = min(tiers.get(r["turn_id"], 3) for r in group)
+            if content in asked:
+                drop.update(r["turn_id"] for r in group if tiers.get(r["turn_id"], 3) == 3)
+                if best == 3:
+                    continue
+            chosen[content] = max((r for r in group if tiers.get(r["turn_id"], 3) == best),
+                                  key=lambda r: (r["timestamp_epoch"], r["id"]))["id"]
+        return (chosen, [r for r in rows if not r.get("turn_id") or r["turn_id"] not in drop],
+                [r for r in rows if r.get("turn_id") and r["turn_id"] in drop])
 
     def _grounding_split(self, query: str, rows: list):
         """(rows that contain what a short fact question asks about, the others).
@@ -1072,12 +1123,13 @@ class Database:
         return result
 
 
-def collapse_identical(rows: list) -> list:
+def collapse_identical(rows: list, chosen: dict = None) -> list:
     """One row per identical content, at the highest position (spec §3.14 5a).
 
     The ranking values stay those of that position; everything else comes from
-    the newest record.
+    the newest record (for a question in `chosen`, from its representative row).
     """
+    chosen = chosen or {}
     order = []
     groups = {}
     for row in rows:
@@ -1089,7 +1141,8 @@ def collapse_identical(rows: list) -> list:
     for content in order:
         group = groups[content]
         top = group[0]
-        newest = max(group, key=lambda r: (r["timestamp_epoch"], r["id"]))
+        pick = [r for r in group if r["id"] == chosen.get(content)]
+        newest = pick[0] if pick else max(group, key=lambda r: (r["timestamp_epoch"], r["id"]))
         if newest is top:
             collapsed.append(top)
             continue
