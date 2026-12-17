@@ -15,6 +15,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Docs
 - README and specification (EN / JP): the setup request is now a full paragraph instead of one line. It asks Claude Code to carry on without stopping from the prerequisite checks (folder, Python, Redis), the code generation and the installation through the hook registration, the Claude desktop app entry, the tests of §9 and the evaluation of §10 to the Evidence Report, to continue after you allow an action, to stop only where the specification says so (for example when Redis Stack is not running), to end its final answer with the restart request, and to run the checks that need a restart after you send "I restarted". The Phase 1 request of Appendix B is the same paragraph. No change to the code.
 - README (EN / JP): the setup steps of Method A now also say to send "I restarted" in the same session after the restart, as the quick start does.
+- Specification (EN / JP), appendix "Recommended Development Workflow": Phase 2 gains prompt ④, a failure and recovery test. It stops the resident server and a dedicated test Redis, passes invalid input, checks that no memory is lost and checks the retry after recovery, without touching the everyday Redis. No change to the code.
 
 ## [2.3.3] — 2026-12-16
 

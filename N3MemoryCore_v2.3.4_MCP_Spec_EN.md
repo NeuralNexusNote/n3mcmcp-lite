@@ -3132,7 +3132,7 @@ All three extensions are additive — none of them require changes to the Redis 
 | Phase | What you do | Model |
 |---|---|---|
 | 1. Implementation | Paste the prompt to kick off the build | **Sonnet** (fast) |
-| 2. Debugging | Paste three prompts **in order** to verify | **Sonnet** |
+| 2. Debugging | Paste four prompts **in order** to verify | **Sonnet** |
 | 3. Evidence Report | **Restart Claude Code first**, then paste the prompt to run §10 | **Sonnet** or **Opus** |
 | 4. Quality review | **Start a new session**, then paste the review prompt | **Opus** (deep reasoning) |
 
@@ -3177,7 +3177,7 @@ Sonnet will automatically handle code generation, hook setup, and server startup
 
 ### Phase 2: Debugging (Sonnet)
 
-Stay on **Sonnet** and paste the following three prompts **one at a time, in order**.
+Stay on **Sonnet** and paste the following four prompts **one at a time, in order**.
 
 **① Data-flow trace** (check that nothing is silently dropped)
 ```
@@ -3215,7 +3215,17 @@ found. Do the same with save_memory through the MCP thin client in a
 temporary data folder (§10 item 10). Fix anything that prevents this.
 ```
 
-When all three are done, proceed to phase 3.
+**④ Failure and Recovery Test** (check whether faults cause memory loss)
+```
+For n3mcmcp-lite:
+Use a dedicated temporary data folder and a free loopback port, and actually cause the faults described in §3.3 "Redis Connection & TTL" and §4.4 "Error Handling" of the specification. Use only a dedicated test Redis started on a port other than the everyday one, and leave the everyday Redis, data folder, hook settings and MCP settings alone. If you cannot prepare a dedicated test Redis, stop and tell me so. Save one baseline record, then try 1–3 below. For each test, check the exit status, stdout and stderr, the notices, and what was saved in Redis and audit.log.
+1. Resident server shutdown: stop only the test server. The hook saves and save_memory must behave as the specification says, and no record may be lost. Then a search must start the server again and find the records saved while it was stopped.
+2. Redis unreachable: stop the test Redis and try saving. The notice the specification gives (with the steps to recover) must appear, and the messages must remain in audit.log. Start Redis again: later saves and searches must work, and the notice must clear.
+3. Invalid input: pass malformed JSON to the hooks and arguments of the wrong type to the MCP tools. Each must end as the specification says, with the records unchanged. Correct the input and send it again: it must be saved.
+Make any necessary corrections, then run the fixed faults and the retries after recovery again. Finally, stop the test server and the test Redis, and report the results.
+```
+
+When all four are done, proceed to phase 3.
 
 ---
 
