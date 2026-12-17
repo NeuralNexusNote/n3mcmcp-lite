@@ -7,6 +7,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ---
 
+## [2.3.4] — 2026-12-17
+
+### Fixed
+- **A later counter-question no longer hides a stored answer.** When the same question was asked again and only got a counter-question ("Which one do you mean?"), the search now keeps the earlier exchange that holds the answer as the row of that question. A question identical to the search whose exchanges have no answer is no longer offered as a basis for an answer (it can still be a weak match). Stored records do not change.
+
 ## [2.3.3] — 2026-12-16
 
 ### Changed
